@@ -50,26 +50,16 @@ export async function keyStatus(): Promise<KeyStatus> {
 }
 
 /** Checks the key with Anthropic (listing models is free), then saves it encrypted. */
-export async function saveKey(input: unknown): Promise<KeyStatus> {
+export async function saveKey(input: unknown, provider: string): Promise<KeyStatus> {
   const key = typeof input === "string" ? input.trim() : "";
-  if (!/^sk-ant-[\w-]{20,300}$/.test(key)) throw new Error("That doesn't look like an Anthropic API key (sk-ant-…).");
   // On Linux without a keyring, safeStorage "encrypts" with a fixed password; that is no better than plain text.
   const plainText = process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text";
   if (plainText || !(await safeStorage.isAsyncEncryptionAvailable())) {
     throw new Error("This computer has no keychain Orca can use to encrypt the key.");
   }
-
-  let res: Response;
-  try {
-    res = await fetch("https://api.anthropic.com/v1/models?limit=1", {
-      headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch {
-    throw new Error("Couldn't reach Anthropic to check the key. Check your connection and try again.");
+  if (!(await validateAPIKey(key, provider))) {
+    throw new Error("Couldn't reach the API to check the key. Check your connection and try again.");
   }
-  if (res.status === 401 || res.status === 403) throw new Error("Anthropic didn't accept that key.");
-  if (!res.ok) throw new Error(`Anthropic couldn't check the key right now (HTTP ${res.status}). Try again.`);
 
   await store(key);
   saved = Promise.resolve(key);
@@ -80,4 +70,40 @@ export async function removeKey(): Promise<KeyStatus> {
   await rm(file(), { force: true });
   saved = Promise.resolve(null);
   return keyStatus();
+}
+
+async function validateAPIKey(key: string, provider: string): Promise<boolean> {
+  switch (provider) {
+    case "anthropic":
+      if (!/^sk-ant-[\w-]{20,300}$/.test(key))
+        throw new Error("That doesn't look like an Anthropic API key (sk-ant-…).");
+      try {
+        const res = await fetch("https://api.anthropic.com/v1/models?limit=1", {
+          headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (res.status === 401 || res.status === 403) throw new Error("Anthropic didn't accept that key.");
+        if (!res.ok) throw new Error(`Anthropic couldn't check the key right now (HTTP ${res.status}). Try again.`);
+        return true;
+      } catch {
+        throw new Error("Couldn't reach Anthropic to check the key. Check your connection and try again.");
+      }
+    case "grok":
+      if (!/^xai-[\w-]{20,300}$/.test(key)) {
+        throw new Error("That doesn't look like a Grok API key (xai-…).");
+      }
+      try {
+        const res = await fetch("https://api.x.ai/v1/api-key", {
+          headers: { Authorization: `Bearer ${key}` },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (res.status === 401 || res.status === 403) throw new Error("Grok didn't accept that key.");
+        if (!res.ok) throw new Error(`Grok couldn't check the key right now (HTTP ${res.status}). Try again.`);
+        return true;
+      } catch {
+        throw new Error("Couldn't reach Grok to check the key. Check your connection and try again.");
+      }
+    default:
+      throw new Error(`Unsupported provider: ${provider}`);
+  }
 }

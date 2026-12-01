@@ -53,7 +53,7 @@ export interface DesktopBridge {
   claudeLogin(): Promise<ClaudeLoginStatus>;
   keyStatus(): Promise<KeyStatus>;
   /** Checks the key with Anthropic, then stores it encrypted on this computer. */
-  saveKey(key: string): Promise<KeyStatus>;
+  saveKey(key: string, provider: string): Promise<KeyStatus>;
   removeKey(): Promise<KeyStatus>;
   /** The run's events so far; none if it hasn't started in this app session. */
   runAttach(runId: string): Promise<RunEvent[]>;

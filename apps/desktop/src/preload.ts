@@ -9,7 +9,7 @@ contextBridge.exposeInMainWorld("orca", {
   setTheme: (theme: string) => ipcRenderer.invoke("orca:set-theme", theme),
   claudeLogin: () => ipcRenderer.invoke("orca:claude-login"),
   keyStatus: () => ipcRenderer.invoke("orca:key-status"),
-  saveKey: (key: string) => ipcRenderer.invoke("orca:key-save", key),
+  saveKey: (key: string, provider: string) => ipcRenderer.invoke("orca:key-save", key, provider),
   removeKey: () => ipcRenderer.invoke("orca:key-remove"),
   runAttach: (runId: string) => ipcRenderer.invoke("orca:run-attach", runId),
   runStart: (input: unknown) => ipcRenderer.invoke("orca:run-start", input),

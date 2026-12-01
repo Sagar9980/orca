@@ -156,7 +156,7 @@ function registerBridge() {
   );
   ipcMain.handle(
     "orca:key-save",
-    guard((_event, key: unknown) => saveKey(key)),
+    guard((_event, key: unknown, provider: string) => saveKey(key, provider)),
   );
   ipcMain.handle(
     "orca:key-remove",

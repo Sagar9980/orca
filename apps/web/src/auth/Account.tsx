@@ -15,6 +15,7 @@ type APIKeySection = {
   title: string;
   description: string;
   apiKeyLink: string;
+  provider: string;
 };
 // api keys sections for desktop app
 const APIKeySections: APIKeySection[] = [
@@ -23,12 +24,15 @@ const APIKeySections: APIKeySection[] = [
     description:
       "Agents call Claude with your own key, billed to your Anthropic account. It's encrypted with this computer's keychain and never sent to Orca's servers.",
     apiKeyLink: "https://console.anthropic.com/settings/keys",
+    provider: "anthropic",
   },
+
   {
     title: "Gork API key",
     description:
       "Agents call Gork with your own key, billed to your Gork account. It's encrypted with this computer's keychain and never sent to Orca's servers.",
     apiKeyLink: "https://grok.com/dashboard/api-keys",
+    provider: "gork",
   },
 ];
 
@@ -108,6 +112,7 @@ export function Account({ session }: { session: SessionData }) {
                 title={section.title}
                 description={section.description}
                 apiKeyLink={section.apiKeyLink}
+                provider={section.provider}
               />
             );
           }
@@ -266,11 +271,13 @@ function ApiKeySection({
   title,
   description,
   apiKeyLink,
+  provider,
 }: {
   bridge: DesktopBridge;
   title: string;
   description: string;
   apiKeyLink: string;
+  provider: string;
 }) {
   const [status, setStatus] = useState<KeyStatus | null>(null);
   const [key, setKey] = useState("");
@@ -286,7 +293,7 @@ function ApiKeySection({
     setBusy(true);
     setNote(null);
     try {
-      setStatus(await bridge.saveKey(key.trim()));
+      setStatus(await bridge.saveKey(key.trim(), provider));
       setKey("");
       setNote({ tone: "success", text: "Key checked and saved." });
     } catch (err) {
