@@ -1,12 +1,9 @@
 import { app, shell } from "electron";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type {
-  BranchChanges,
-  ClientCommand,
-  LandAction,
-  RunEvent,
-} from "@orca/shared" with { "resolution-mode": "import" };
+import type { BranchChanges, ClientCommand, LandAction, RunEvent } from "@orca/shared" with {
+  "resolution-mode": "import",
+};
 import type { ClaudeLogin, RunHandle } from "@orca/engine" with { "resolution-mode": "import" };
 import { apiKey } from "./apiKey";
 import { isDirectory } from "./folders";
@@ -257,7 +254,7 @@ export async function startRun(input: unknown, broadcast: (event: RunEvent) => v
   if (!(await isDirectory(folder))) throw new Error("The project folder isn't on this computer.");
   // The user's own Claude Code login comes first; Orca's own loop on an API key is the fallback.
   const signedIn = !FAKE_MODEL && (await claudeLogin()).signedIn;
-  const key = await apiKey();
+  const key = await apiKey("anthropic");
   if (!FAKE_MODEL && !signedIn && !key) {
     throw new Error("Sign in to Claude Code (`claude auth login`) or add an Anthropic API key in Account settings.");
   }

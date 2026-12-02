@@ -152,15 +152,15 @@ function registerBridge() {
   // The Anthropic key. The page can set or remove it, but only ever reads back its last four characters.
   ipcMain.handle(
     "orca:key-status",
-    guard(() => keyStatus()),
+    guard((_event, provider: string) => keyStatus(provider)),
   );
   ipcMain.handle(
     "orca:key-save",
-    guard((_event, key: unknown) => saveKey(key)),
+    guard((_event, key: unknown, provider: string) => saveKey(key, provider)),
   );
   ipcMain.handle(
     "orca:key-remove",
-    guard(() => removeKey()),
+    guard((_event, provider: string) => removeKey(provider)),
   );
 
   // Agent runs. Events go to every Orca window; each page keeps only its own run's.

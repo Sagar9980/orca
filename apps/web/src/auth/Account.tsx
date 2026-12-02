@@ -11,11 +11,38 @@ import { Field, Notice, PasswordField, ProviderIcon, Submit, useAuthConfig } fro
 type SessionData = NonNullable<ReturnType<typeof authClient.useSession>["data"]>;
 type Note = { tone: "error" | "info" | "success"; text: ReactNode } | null;
 
+type APIKeySection = {
+  title: string;
+  description: string;
+  apiKeyLink: string;
+  provider: string;
+};
+// api keys sections for desktop app
+const APIKeySections: APIKeySection[] = [
+  {
+    title: "Anthropic API key",
+    description:
+      "Agents call Claude with your own key, billed to your Anthropic account. It's encrypted with this computer's keychain and never sent to Orca's servers.",
+    apiKeyLink: "https://console.anthropic.com/settings/keys",
+    provider: "anthropic",
+  },
+
+  {
+    title: "Gork API key",
+    description:
+      "Agents call Gork with your own key, billed to your Gork account. It's encrypted with this computer's keychain and never sent to Orca's servers.",
+    apiKeyLink: "https://grok.com/dashboard/api-keys",
+    provider: "gork",
+  },
+];
+
 /** A form inside an account section. */
 const form = "flex max-w-[440px] flex-col gap-3.5";
-const list = "rounded-xl border bg-card [&>li]:flex [&>li]:items-center [&>li]:justify-between [&>li]:gap-3 [&>li]:px-3.5 [&>li]:py-3 [&>li]:text-sm [&>li+li]:border-t";
+const list =
+  "rounded-xl border bg-card [&>li]:flex [&>li]:items-center [&>li]:justify-between [&>li]:gap-3 [&>li]:px-3.5 [&>li]:py-3 [&>li]:text-sm [&>li+li]:border-t";
 const item = "inline-flex min-w-0 items-center gap-2.5 [&_svg]:size-[17px] [&_svg]:shrink-0";
-const check = "flex cursor-pointer items-start gap-[9px] text-[13.5px] text-muted-foreground [&_input]:mt-[3px] [&_input]:accent-primary";
+const check =
+  "flex cursor-pointer items-start gap-[9px] text-[13.5px] text-muted-foreground [&_input]:mt-[3px] [&_input]:accent-primary";
 const tag = "ml-2 px-[7px] py-[3px] align-[2px]";
 
 const PROVIDER_LABEL: Record<string, string> = { credential: "Email and password", github: "GitHub", google: "Google" };
@@ -76,7 +103,21 @@ export function Account({ session }: { session: SessionData }) {
 
         <ProfileSection session={session} />
         {desktop && <ClaudeCodeSection bridge={desktop} />}
-        {desktop && <ApiKeySection bridge={desktop} />}
+        {APIKeySections.map((section) => {
+          if (desktop) {
+            return (
+              <ApiKeySection
+                key={section.title}
+                bridge={desktop}
+                title={section.title}
+                description={section.description}
+                apiKeyLink={section.apiKeyLink}
+                provider={section.provider}
+              />
+            );
+          }
+          return null;
+        })}
         <EmailSection session={session} />
         <PasswordSection hasPassword={hasPassword} email={session.user.email} />
         <MethodsSection accounts={accounts} reload={loadAccounts} />
@@ -87,7 +128,17 @@ export function Account({ session }: { session: SessionData }) {
   );
 }
 
-function Section({ title, description, children, danger }: { title: string; description: ReactNode; children: ReactNode; danger?: boolean }) {
+function Section({
+  title,
+  description,
+  children,
+  danger,
+}: {
+  title: string;
+  description: ReactNode;
+  children: ReactNode;
+  danger?: boolean;
+}) {
   return (
     <section
       className={cn(
@@ -122,7 +173,14 @@ function ProfileSection({ session }: { session: SessionData }) {
     <Section title="Profile" description="The name Orca uses when it talks to you.">
       <form className={form} onSubmit={submit}>
         {note && <Notice tone={note.tone}>{note.text}</Notice>}
-        <Field label="Name" id="acct-name" autoComplete="name" required value={name} onChange={(e) => setName(e.target.value)} />
+        <Field
+          label="Name"
+          id="acct-name"
+          autoComplete="name"
+          required
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
         <Submit className="self-start" busy={busy} disabled={!name.trim() || name.trim() === session.user.name}>
           Save name
         </Submit>
@@ -186,7 +244,12 @@ function ClaudeCodeSection({ bridge }: { bridge: DesktopBridge }) {
             ) : (
               <>
                 Install{" "}
-                <a href="https://claude.com/product/claude-code" target="_blank" rel="noreferrer" className="text-primary">
+                <a
+                  href="https://claude.com/product/claude-code"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-primary"
+                >
                   Claude Code
                 </a>{" "}
                 and run <code className="font-mono">claude auth login</code> in a terminal, then check again.
@@ -203,14 +266,26 @@ function ClaudeCodeSection({ bridge }: { bridge: DesktopBridge }) {
 }
 
 /** The user's Anthropic key, kept by the desktop app. The page sends a new key but never reads one back. */
-function ApiKeySection({ bridge }: { bridge: DesktopBridge }) {
+function ApiKeySection({
+  bridge,
+  title,
+  description,
+  apiKeyLink,
+  provider,
+}: {
+  bridge: DesktopBridge;
+  title: string;
+  description: string;
+  apiKeyLink: string;
+  provider: string;
+}) {
   const [status, setStatus] = useState<KeyStatus | null>(null);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
 
   useEffect(() => {
-    bridge.keyStatus().then(setStatus, () => setStatus({ source: null, last4: null }));
+    bridge.keyStatus(provider).then(setStatus, () => setStatus({ source: null, last4: null }));
   }, [bridge]);
 
   const submit = async (e: SyntheticEvent) => {
@@ -218,7 +293,7 @@ function ApiKeySection({ bridge }: { bridge: DesktopBridge }) {
     setBusy(true);
     setNote(null);
     try {
-      setStatus(await bridge.saveKey(key.trim()));
+      setStatus(await bridge.saveKey(key.trim(), provider));
       setKey("");
       setNote({ tone: "success", text: "Key checked and saved." });
     } catch (err) {
@@ -232,7 +307,7 @@ function ApiKeySection({ bridge }: { bridge: DesktopBridge }) {
     setBusy(true);
     setNote(null);
     try {
-      setStatus(await bridge.removeKey());
+      setStatus(await bridge.removeKey(provider));
       setNote({ tone: "success", text: "Key removed from this computer." });
     } catch (err) {
       setNote({ tone: "error", text: bridgeError(err) });
@@ -243,12 +318,11 @@ function ApiKeySection({ bridge }: { bridge: DesktopBridge }) {
 
   return (
     <Section
-      title="Anthropic API key"
+      title={title}
       description={
         <>
-          Agents call Claude with your own key, billed to your Anthropic account. It's encrypted with this computer's
-          keychain and never sent to Orca's servers.{" "}
-          <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer" className="text-primary">
+          {description}{" "}
+          <a href={apiKeyLink} target="_blank" rel="noreferrer" className="text-primary">
             Get a key
           </a>
         </>
@@ -321,7 +395,8 @@ function EmailSection({ session }: { session: SessionData }) {
       tone: "info",
       text: (
         <>
-          To approve the change, open the email we sent to <strong>{session.user.email}</strong>. Then we'll send a link to <strong>{target}</strong> to verify it.
+          To approve the change, open the email we sent to <strong>{session.user.email}</strong>. Then we'll send a link
+          to <strong>{target}</strong> to verify it.
         </>
       ),
     });
@@ -347,8 +422,20 @@ function EmailSection({ session }: { session: SessionData }) {
     >
       <form className={form} onSubmit={submit}>
         {note && <Notice tone={note.tone}>{note.text}</Notice>}
-        <Field label="New email" id="acct-email" type="email" autoComplete="email" required value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
-        <Submit className="self-start" busy={busy} disabled={!newEmail.trim() || newEmail.trim().toLowerCase() === session.user.email.toLowerCase()}>
+        <Field
+          label="New email"
+          id="acct-email"
+          type="email"
+          autoComplete="email"
+          required
+          value={newEmail}
+          onChange={(e) => setNewEmail(e.target.value)}
+        />
+        <Submit
+          className="self-start"
+          busy={busy}
+          disabled={!newEmail.trim() || newEmail.trim().toLowerCase() === session.user.email.toLowerCase()}
+        >
           Change email
         </Submit>
       </form>
@@ -385,7 +472,11 @@ function PasswordSection({ hasPassword, email }: { hasPassword: boolean; email: 
     if (next.length < min) return setNote({ tone: "error", text: `Use at least ${min} characters.` });
     setBusy(true);
     setNote(null);
-    const { error } = await authClient.changePassword({ currentPassword: current, newPassword: next, revokeOtherSessions: signOutOthers });
+    const { error } = await authClient.changePassword({
+      currentPassword: current,
+      newPassword: next,
+      revokeOtherSessions: signOutOthers,
+    });
     setBusy(false);
     if (error) return setNote({ tone: "error", text: describeError(error) });
     setCurrent("");
@@ -397,8 +488,22 @@ function PasswordSection({ hasPassword, email }: { hasPassword: boolean; email: 
     <Section title="Password" description={`At least ${min} characters. We email you whenever it changes.`}>
       <form className={form} onSubmit={submit}>
         {note && <Notice tone={note.tone}>{note.text}</Notice>}
-        <PasswordField label="Current password" id="acct-current" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
-        <PasswordField label="New password" id="acct-new" autoComplete="new-password" required value={next} onChange={(e) => setNext(e.target.value)} />
+        <PasswordField
+          label="Current password"
+          id="acct-current"
+          autoComplete="current-password"
+          required
+          value={current}
+          onChange={(e) => setCurrent(e.target.value)}
+        />
+        <PasswordField
+          label="New password"
+          id="acct-new"
+          autoComplete="new-password"
+          required
+          value={next}
+          onChange={(e) => setNext(e.target.value)}
+        />
         <label className={check}>
           <input type="checkbox" checked={signOutOthers} onChange={(e) => setSignOutOthers(e.target.checked)} />
           Sign out my other devices
@@ -411,7 +516,13 @@ function PasswordSection({ hasPassword, email }: { hasPassword: boolean; email: 
   );
 }
 
-function MethodsSection({ accounts, reload }: { accounts: { id: string; providerId: string }[] | null; reload: () => Promise<void> }) {
+function MethodsSection({
+  accounts,
+  reload,
+}: {
+  accounts: { id: string; providerId: string }[] | null;
+  reload: () => Promise<void>;
+}) {
   const config = useAuthConfig();
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note>(null);
@@ -420,7 +531,11 @@ function MethodsSection({ accounts, reload }: { accounts: { id: string; provider
 
   const connect = async (provider: SocialProvider) => {
     setBusy(provider);
-    const { error } = await authClient.linkSocial({ provider, callbackURL: appUrl("/account"), errorCallbackURL: appUrl("/account") });
+    const { error } = await authClient.linkSocial({
+      provider,
+      callbackURL: appUrl("/account"),
+      errorCallbackURL: appUrl("/account"),
+    });
     if (error) {
       setBusy(null);
       setNote({ tone: "error", text: describeError(error) });
@@ -490,8 +605,28 @@ interface DeviceSession {
 function describeDevice(ua?: string | null): string {
   if (!ua) return "Unknown device";
   if (ua.includes("Electron")) return "Orca desktop app";
-  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : /curl\//.test(ua) ? "curl" : "Browser";
-  const os = /iPhone|iPad/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : /Mac OS X/.test(ua) ? "macOS" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "";
+  const browser = /Edg\//.test(ua)
+    ? "Edge"
+    : /Firefox\//.test(ua)
+      ? "Firefox"
+      : /Chrome\//.test(ua)
+        ? "Chrome"
+        : /Safari\//.test(ua)
+          ? "Safari"
+          : /curl\//.test(ua)
+            ? "curl"
+            : "Browser";
+  const os = /iPhone|iPad/.test(ua)
+    ? "iOS"
+    : /Android/.test(ua)
+      ? "Android"
+      : /Mac OS X/.test(ua)
+        ? "macOS"
+        : /Windows/.test(ua)
+          ? "Windows"
+          : /Linux/.test(ua)
+            ? "Linux"
+            : "";
   return os ? `${browser} on ${os}` : browser;
 }
 
@@ -518,7 +653,11 @@ function SessionsSection({ currentId }: { currentId: string }) {
     setBusy(true);
     const { error } = await authClient.revokeOtherSessions();
     setBusy(false);
-    setNote(error ? { tone: "error", text: describeError(error) } : { tone: "success", text: "Signed out of your other devices." });
+    setNote(
+      error
+        ? { tone: "error", text: describeError(error) }
+        : { tone: "success", text: "Signed out of your other devices." },
+    );
     await load();
   };
 
@@ -544,7 +683,12 @@ function SessionsSection({ currentId }: { currentId: string }) {
                     )}
                   </span>
                   <span className="font-mono text-xs text-muted-foreground">
-                    Since {new Date(s.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+                    Since{" "}
+                    {new Date(s.createdAt).toLocaleDateString(undefined, {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}
                     {s.ipAddress ? ` · ${s.ipAddress}` : ""}
                   </span>
                 </span>
@@ -581,18 +725,25 @@ function DeleteSection() {
     setBusy(false);
     if (error) return setNote({ tone: "error", text: describeError(error) });
     setConfirming(false);
-    setNote({ tone: "info", text: "Check your email. Your account is deleted only after you open the link we sent, within 24 hours." });
+    setNote({
+      tone: "info",
+      text: "Check your email. Your account is deleted only after you open the link we sent, within 24 hours.",
+    });
   };
 
   return (
-    <Section title="Delete account" description="Removes your account and everything in it. This can't be undone." danger>
+    <Section
+      title="Delete account"
+      description="Removes your account and everything in it. This can't be undone."
+      danger
+    >
       <div className={form}>
         {note && <Notice tone={note.tone}>{note.text}</Notice>}
         {confirming ? (
           <form className={form} onSubmit={submit}>
             <label className={check}>
-              <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
-              I understand my runs and settings will be deleted for good
+              <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />I
+              understand my runs and settings will be deleted for good
             </label>
             <div className="flex flex-wrap gap-2.5">
               <Submit busy={busy} disabled={!understood} variant="destructive">
