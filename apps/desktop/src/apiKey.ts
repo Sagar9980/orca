@@ -1,7 +1,7 @@
 import { app, safeStorage } from "electron";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
-import path from "node:path";
+import path, { dirname } from "node:path";
 
 // The user's Anthropic key, encrypted with the OS keychain (safeStorage) in the app's data folder. It never goes
 // to our server or the page: the page learns only whether a key is set and its last four characters.
@@ -14,19 +14,24 @@ export interface KeyStatus {
   last4: string | null;
 }
 
-const file = () => path.join(app.getPath("userData"), "anthropic-key");
+const file = (provider: string) => path.join(app.getPath("userData"), provider);
 
-const store = async (key: string) => writeFile(file(), await safeStorage.encryptStringAsync(key), { mode: 0o600 });
+//need to change this store function that will store the key according to the provider
+const store = async (key: string, provider: string) => {
+  const filePath = file(provider);
+  mkdirSync(dirname(filePath), { recursive: true });
+  writeFile(filePath, await safeStorage.encryptStringAsync(key), { mode: 0o600 });
+};
 
 /** Decrypting can ask the OS for keychain access, so it happens once per app session. */
 let saved: Promise<string | null> | undefined;
 
-function savedKey(): Promise<string | null> {
+function savedKey(provider: string): Promise<string | null> {
   saved ??= (async () => {
-    if (!existsSync(file())) return null;
+    if (!existsSync(file(provider))) return null;
     try {
-      const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(await readFile(file()));
-      if (shouldReEncrypt) await store(result);
+      const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(await readFile(file(provider)));
+      if (shouldReEncrypt) await store(result, provider);
       return result;
     } catch {
       // Unreadable, or encrypted by another install: treat it as missing so the user can save it again.
@@ -37,13 +42,13 @@ function savedKey(): Promise<string | null> {
 }
 
 /** The key for a run: the saved one, else ANTHROPIC_API_KEY (loaded from packages/engine/.env in development). */
-export async function apiKey(): Promise<string | undefined> {
-  return (await savedKey()) ?? process.env.ANTHROPIC_API_KEY ?? undefined;
+export async function apiKey(provider: string): Promise<string | undefined> {
+  return (await savedKey(provider)) ?? process.env[`${provider.toUpperCase()}_API_KEY`] ?? undefined;
 }
 
-export async function keyStatus(): Promise<KeyStatus> {
-  const key = await savedKey();
-  const env = process.env.ANTHROPIC_API_KEY;
+export async function keyStatus(provider: string): Promise<KeyStatus> {
+  const key = await savedKey(provider);
+  const env = process.env[`${provider.toUpperCase()}_API_KEY`] ?? undefined;
   if (key) return { source: "saved", last4: key.slice(-4) };
   if (env) return { source: "dev", last4: env.slice(-4) };
   return { source: null, last4: null };
@@ -61,15 +66,15 @@ export async function saveKey(input: unknown, provider: string): Promise<KeyStat
     throw new Error("Couldn't reach the API to check the key. Check your connection and try again.");
   }
 
-  await store(key);
+  await store(key, provider);
   saved = Promise.resolve(key);
-  return keyStatus();
+  return keyStatus(provider);
 }
 
-export async function removeKey(): Promise<KeyStatus> {
-  await rm(file(), { force: true });
+export async function removeKey(provider: string): Promise<KeyStatus> {
+  await rm(file(provider), { force: true });
   saved = Promise.resolve(null);
-  return keyStatus();
+  return keyStatus(provider);
 }
 
 async function validateAPIKey(key: string, provider: string): Promise<boolean> {

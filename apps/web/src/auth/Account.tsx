@@ -285,7 +285,7 @@ function ApiKeySection({
   const [note, setNote] = useState<Note>(null);
 
   useEffect(() => {
-    bridge.keyStatus().then(setStatus, () => setStatus({ source: null, last4: null }));
+    bridge.keyStatus(provider).then(setStatus, () => setStatus({ source: null, last4: null }));
   }, [bridge]);
 
   const submit = async (e: SyntheticEvent) => {
@@ -307,7 +307,7 @@ function ApiKeySection({
     setBusy(true);
     setNote(null);
     try {
-      setStatus(await bridge.removeKey());
+      setStatus(await bridge.removeKey(provider));
       setNote({ tone: "success", text: "Key removed from this computer." });
     } catch (err) {
       setNote({ tone: "error", text: bridgeError(err) });

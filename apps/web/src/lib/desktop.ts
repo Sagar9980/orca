@@ -51,10 +51,10 @@ export interface DesktopBridge {
   setTheme(theme: "light" | "dark" | "system"): Promise<void>;
   /** Starts Claude Code without a prompt to see who is signed in. Takes a moment; costs nothing. */
   claudeLogin(): Promise<ClaudeLoginStatus>;
-  keyStatus(): Promise<KeyStatus>;
+  keyStatus(provider: string): Promise<KeyStatus>;
   /** Checks the key with Anthropic, then stores it encrypted on this computer. */
   saveKey(key: string, provider: string): Promise<KeyStatus>;
-  removeKey(): Promise<KeyStatus>;
+  removeKey(provider: string): Promise<KeyStatus>;
   /** The run's events so far; none if it hasn't started in this app session. */
   runAttach(runId: string): Promise<RunEvent[]>;
   /** Starts a real agent run, unless it is already going. Returns its events so far. */
