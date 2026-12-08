@@ -82,32 +82,33 @@ async function validateAPIKey(key: string, provider: string): Promise<boolean> {
     case "anthropic":
       if (!/^sk-ant-[\w-]{20,300}$/.test(key))
         throw new Error("That doesn't look like an Anthropic API key (sk-ant-…).");
+      let res: Response;
       try {
-        const res = await fetch("https://api.anthropic.com/v1/models?limit=1", {
+        res = await fetch("https://api.anthropic.com/v1/models?limit=1", {
           headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
           signal: AbortSignal.timeout(15_000),
         });
-        if (res.status === 401 || res.status === 403) throw new Error("Anthropic didn't accept that key.");
-        if (!res.ok) throw new Error(`Anthropic couldn't check the key right now (HTTP ${res.status}). Try again.`);
-        return true;
       } catch {
         throw new Error("Couldn't reach Anthropic to check the key. Check your connection and try again.");
       }
+      if (res.status === 401 || res.status === 403) throw new Error("Anthropic didn't accept that key.");
+      if (!res.ok) throw new Error(`Anthropic couldn't check the key right now (HTTP ${res.status}). Try again.`);
+      return true;
     case "grok":
       if (!/^xai-[\w-]{20,300}$/.test(key)) {
         throw new Error("That doesn't look like a Grok API key (xai-…).");
       }
       try {
-        const res = await fetch("https://api.x.ai/v1/api-key", {
+        res = await fetch("https://api.x.ai/v1/api-key", {
           headers: { Authorization: `Bearer ${key}` },
           signal: AbortSignal.timeout(15_000),
         });
-        if (res.status === 401 || res.status === 403) throw new Error("Grok didn't accept that key.");
-        if (!res.ok) throw new Error(`Grok couldn't check the key right now (HTTP ${res.status}). Try again.`);
-        return true;
       } catch {
         throw new Error("Couldn't reach Grok to check the key. Check your connection and try again.");
       }
+      if (res.status === 401 || res.status === 403) throw new Error("Grok didn't accept that key.");
+      if (!res.ok) throw new Error(`Grok couldn't check the key right now (HTTP ${res.status}). Try again.`);
+      return true;
     default:
       throw new Error(`Unsupported provider: ${provider}`);
   }
