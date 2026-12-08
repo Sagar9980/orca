@@ -254,6 +254,7 @@ export async function startRun(input: unknown, broadcast: (event: RunEvent) => v
   if (!(await isDirectory(folder))) throw new Error("The project folder isn't on this computer.");
   // The user's own Claude Code login comes first; Orca's own loop on an API key is the fallback.
   const signedIn = !FAKE_MODEL && (await claudeLogin()).signedIn;
+  // TODO: need to change this now the users should be able to see the providers, models if the api keys are available.
   const key = await apiKey("anthropic");
   if (!FAKE_MODEL && !signedIn && !key) {
     throw new Error("Sign in to Claude Code (`claude auth login`) or add an Anthropic API key in Account settings.");

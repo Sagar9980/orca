@@ -20,7 +20,7 @@ const file = (provider: string) => path.join(app.getPath("userData"), provider);
 const store = async (key: string, provider: string) => {
   const filePath = file(provider);
   mkdirSync(dirname(filePath), { recursive: true });
-  writeFile(filePath, await safeStorage.encryptStringAsync(key), { mode: 0o600 });
+  await writeFile(filePath, await safeStorage.encryptStringAsync(key), { mode: 0o600 });
 };
 
 /** Decrypting can ask the OS for keychain access, so it happens once per app session. */
