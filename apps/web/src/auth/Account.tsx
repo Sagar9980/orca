@@ -361,7 +361,7 @@ function ApiKeySection({
         )}
         <PasswordField
           label={status?.source === "saved" ? "Replace key" : "API key"}
-          id="acct-api-key"
+          id={`acct-api-key-${provider.toLowerCase()}`}
           autoComplete="off"
           spellCheck={false}
           placeholder="sk-ant-…"
