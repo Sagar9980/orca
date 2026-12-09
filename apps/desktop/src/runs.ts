@@ -5,7 +5,7 @@ import type { BranchChanges, ClientCommand, LandAction, RunEvent } from "@orca/s
   "resolution-mode": "import",
 };
 import type { ClaudeLogin, RunHandle } from "@orca/engine" with { "resolution-mode": "import" };
-import { apiKey } from "./apiKey";
+import { activeChoice, apiKey } from "./apiKey";
 import { isDirectory } from "./folders";
 
 // Runs the agent engine in the main process, next to the project folders. The page only starts runs, sends
@@ -24,10 +24,13 @@ const FAKE_MODEL = process.env.ORCA_FAKE_MODEL === "1";
 // This package is CommonJS and the engine is ESM, so it is loaded with import().
 const engine = () => import("@orca/engine");
 
-/** In development the key can also come from packages/engine/.env, like the CLI; a key saved in Account wins. */
+/** In development keys can also come from packages/engine/.env, like the CLI; a key saved in Account wins. */
 export function loadDevKey() {
   const file = path.join(__dirname, "../../../packages/engine/.env");
-  if (!process.env.ANTHROPIC_API_KEY && existsSync(file)) process.loadEnvFile(file);
+  // loadEnvFile leaves variables that are already set, so a shell key still wins over the file.
+  // Load whenever either provider key is missing; skipping the file once Anthropic is set would drop GROK_API_KEY.
+  const missing = !process.env.ANTHROPIC_API_KEY || !process.env.GROK_API_KEY;
+  if (missing && existsSync(file)) process.loadEnvFile(file);
 }
 
 /**
@@ -252,15 +255,29 @@ export async function startRun(input: unknown, broadcast: (event: RunEvent) => v
   const saved = savedEvents(runId);
   if (saved.length) return saved;
   if (!(await isDirectory(folder))) throw new Error("The project folder isn't on this computer.");
-  // The user's own Claude Code login comes first; Orca's own loop on an API key is the fallback.
-  const signedIn = !FAKE_MODEL && (await claudeLogin()).signedIn;
-  // TODO: need to change this now the users should be able to see the providers, models if the api keys are available.
-  const key = await apiKey("anthropic");
-  if (!FAKE_MODEL && !signedIn && !key) {
-    throw new Error("Sign in to Claude Code (`claude auth login`) or add an Anthropic API key in Account settings.");
+  // A model picked in the composer is called with that provider's key. Otherwise Claude Code comes first, and
+  // Orca's own loop on the Anthropic key is the fallback.
+  const choice = FAKE_MODEL ? null : await activeChoice();
+  const signedIn = !FAKE_MODEL && !choice && (await claudeLogin()).signedIn;
+  const { fakeClient, startRun, MODELS } = await engine();
+  let api: { apiKey: string; model?: string } | undefined;
+  if (choice) {
+    if (!(choice.model in MODELS)) {
+      throw new Error(
+        `Orca can't run ${choice.model} yet. Pick ${Object.keys(MODELS).join(", ")}, or choose Claude Code.`,
+      );
+    }
+    const key = await apiKey(choice.provider);
+    if (!key) throw new Error("Add an API key for that model in Account settings.");
+    api = { apiKey: key, model: choice.model };
+  } else {
+    const key = await apiKey("anthropic");
+    if (!FAKE_MODEL && !signedIn && !key) {
+      throw new Error("Sign in to Claude Code (`claude auth login`) or add an Anthropic API key in Account settings.");
+    }
+    if (!signedIn && key) api = { apiKey: key };
   }
 
-  const { fakeClient, startRun } = await engine();
   const handle = startRun({
     runId,
     title,
@@ -268,13 +285,7 @@ export async function startRun(input: unknown, broadcast: (event: RunEvent) => v
     branch,
     maxUsd: budgetUsd,
     worktree,
-    ...(FAKE_MODEL
-      ? { client: fakeClient() }
-      : signedIn
-        ? { runner: "claude-code" as const }
-        : key
-          ? { apiKey: key }
-          : {}),
+    ...(FAKE_MODEL ? { client: fakeClient() } : api ? api : signedIn ? { runner: "claude-code" as const } : {}),
     onEvent: (event) => {
       saveEvent(event);
       broadcast(event);

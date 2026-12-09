@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { keyStatus, removeKey, saveKey } from "./apiKey";
+import { clearActiveModel, keyStatus, listModels, removeKey, saveKey, saveModel } from "./apiKey";
 import { initRepo, inspectFolder, isDirectory } from "./folders";
 import { attachRun, claudeLogin, commandRun, landRun, loadDevKey, runChanges, startRun, stopAllRuns } from "./runs";
 
@@ -149,18 +149,31 @@ function registerBridge() {
     }),
   );
 
-  // The Anthropic key. The page can set or remove it, but only ever reads back its last four characters.
+  // Provider keys. The page can set or remove one, but only ever reads back its last four characters and the
+  // models that key can call.
   ipcMain.handle(
     "orca:key-status",
-    guard((_event, provider: string) => keyStatus(provider)),
+    guard((_event, provider: unknown) => keyStatus(provider)),
   );
   ipcMain.handle(
     "orca:key-save",
-    guard((_event, key: unknown, provider: string) => saveKey(key, provider)),
+    guard((_event, key: unknown, provider: unknown) => saveKey(key, provider)),
   );
   ipcMain.handle(
     "orca:key-remove",
-    guard((_event, provider: string) => removeKey(provider)),
+    guard((_event, provider: unknown) => removeKey(provider)),
+  );
+  ipcMain.handle(
+    "orca:models",
+    guard((_event, provider: unknown) => listModels(provider)),
+  );
+  ipcMain.handle(
+    "orca:model-save",
+    guard((_event, provider: unknown, model: unknown) => saveModel(provider, model)),
+  );
+  ipcMain.handle(
+    "orca:model-clear",
+    guard(() => clearActiveModel()),
   );
 
   // Agent runs. Events go to every Orca window; each page keeps only its own run's.

@@ -72,5 +72,13 @@ export const ArrowUpIcon = () => <Stroke d="M8 13V3M3.5 7.5 8 3l4.5 4.5" width={
 export const SidebarIcon = () => <Stroke d="M3.5 2.5h9a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4a1.5 1.5 0 0 1 1.5-1.5zM6.5 2.5v11" width={1.5} />;
 export const MenuIcon = () => <Stroke d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />;
 export const CheckIcon = () => <Stroke d="m3 8.5 3.2 3L13 4.5" width={2} />;
+
+export function ModelIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M8 1.2 9.35 6.15 14.3 8 9.35 9.85 8 14.8 6.65 9.85 1.7 8l4.95-1.85L8 1.2z" />
+    </svg>
+  );
+}
 export const BackIcon = () => <Stroke d="M10 3.5 5.5 8l4.5 4.5" width={1.9} />;
 export const CoinIcon = () => <Stroke d="M8 2v12M10.8 4.8C10.4 3.9 9.4 3.4 8 3.4S5.2 4.1 5.2 5.4c0 2.9 5.6 1.7 5.6 4.6 0 1.3-1.2 2-2.8 2s-2.6-.6-3-1.6" width={1.5} />;
