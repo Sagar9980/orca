@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from "react";
 import { DEFAULT_RUN_BUDGET_USD, type Project } from "@orca/shared";
 import { Notice } from "../auth/ui";
-import { ArrowUpIcon, BranchIcon, CaretIcon, CheckIcon, PlusIcon } from "../components/icons";
+import { ArrowUpIcon, BranchIcon, CaretIcon, CheckIcon, ModelIcon, PlusIcon } from "../components/icons";
 import { Spinner } from "../components/ui/spinner";
 import { cn } from "../lib/utils";
-import { desktop } from "../lib/desktop";
+import { bridgeError, desktop, type ListedModel } from "../lib/desktop";
 import { readPref, writePref } from "../lib/hooks";
 import { navigate } from "../router";
 import { startRun } from "../projects/store";
-import { Menu, MenuHead, MenuItem, MenuNote, Popover } from "./Popover";
+import { Menu, MenuHead, MenuItem, MenuNote, MenuSeparator, Popover } from "./Popover";
 import { ProjectGlyph, ProjectMenu } from "./ProjectMenu";
 
 interface Props {
@@ -17,7 +17,22 @@ interface Props {
   onSelectProject: (project: Project) => void;
 }
 
-type OpenMenu = "project" | "branch" | null;
+type OpenMenu = "project" | "branch" | "model" | null;
+
+/** Providers the desktop app can store a key for. Labels are the menu headings. */
+const MODEL_PROVIDERS = [
+  { id: "anthropic", label: "Anthropic" },
+  { id: "grok", label: "Grok" },
+] as const;
+
+interface ModelGroup {
+  id: string;
+  label: string;
+  models: ListedModel[];
+  selected: string | null;
+  active: boolean;
+  error: string | null;
+}
 
 /** A setting under the text box: project, branch. */
 const chip =
@@ -37,9 +52,13 @@ export function Composer({ projects, project, onSelectProject }: Props) {
   const [menu, setMenu] = useState<OpenMenu>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Models each saved key can call. Null while the desktop app is still asking. */
+  const [models, setModels] = useState<ModelGroup[] | null>(null);
+  const [savingModel, setSavingModel] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const projectChip = useRef<HTMLButtonElement>(null);
   const branchChip = useRef<HTMLButtonElement>(null);
+  const modelChip = useRef<HTMLButtonElement>(null);
 
   // A new project: start from its default branch and, in the desktop app, read its other branches.
   useEffect(() => {
@@ -60,6 +79,34 @@ export function Composer({ projects, project, onSelectProject }: Props) {
       live = false;
     };
   }, [project?.id, project?.folder, project?.defaultBranch]);
+
+  // Model lists come from the keys on this computer. A pick is remembered there, so the next run calls it.
+  useEffect(() => {
+    const bridge = desktop;
+    if (!bridge || !project?.folder) {
+      setModels(null);
+      return;
+    }
+    let live = true;
+    setModels(null);
+    Promise.all(
+      MODEL_PROVIDERS.map(async (provider): Promise<ModelGroup> => {
+        try {
+          const status = await bridge.keyStatus(provider.id);
+          if (!status.source) return { ...provider, models: [], selected: null, active: false, error: null };
+          const list = await bridge.models(provider.id);
+          return { ...provider, models: list.models, selected: list.selected, active: list.active, error: null };
+        } catch (err) {
+          return { ...provider, models: [], selected: null, active: false, error: bridgeError(err) };
+        }
+      }),
+    ).then((groups) => {
+      if (live) setModels(groups);
+    });
+    return () => {
+      live = false;
+    };
+  }, [project?.folder]);
 
   useLayoutEffect(() => {
     const el = textRef.current;
@@ -109,6 +156,47 @@ export function Composer({ projects, project, onSelectProject }: Props) {
 
   const close = () => setMenu(null);
   const toggle = (m: Exclude<OpenMenu, null>) => setMenu((cur) => (cur === m ? null : m));
+  const chosen = models?.find((group) => group.active && group.selected);
+  const chosenModel = chosen?.models.find((model) => model.id === chosen.selected);
+  const modelLabel = chosenModel ? (chosenModel.name !== chosenModel.id ? chosenModel.name : chosenModel.id) : "Model";
+  const listed = models?.filter((group) => group.models.length > 0 || group.error) ?? [];
+
+  const pickModel = async (provider: string, id: string) => {
+    if (!desktop || savingModel) return;
+    setSavingModel(true);
+    setError(null);
+    try {
+      const list = await desktop.saveModel(provider, id);
+      setModels(
+        (cur) =>
+          cur?.map((group) =>
+            group.id === provider
+              ? { ...group, models: list.models, selected: list.selected, active: true }
+              : { ...group, active: false },
+          ) ?? cur,
+      );
+      close();
+    } catch (err) {
+      setError(bridgeError(err));
+    } finally {
+      setSavingModel(false);
+    }
+  };
+
+  const clearModel = async () => {
+    if (!desktop || savingModel) return;
+    setSavingModel(true);
+    setError(null);
+    try {
+      await desktop.clearModel();
+      setModels((cur) => cur?.map((group) => ({ ...group, active: false })) ?? cur);
+      close();
+    } catch (err) {
+      setError(bridgeError(err));
+    } finally {
+      setSavingModel(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -157,6 +245,21 @@ export function Composer({ projects, project, onSelectProject }: Props) {
               <BranchIcon />
               <span className={cn(chipText, "font-mono text-xs")}>{runBranch}</span>
               {!inFolder && <CaretIcon />}
+            </button>
+          )}
+          {local && (
+            <button
+              ref={modelChip}
+              className={chip}
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={menu === "model"}
+              aria-label={chosen ? `Model ${modelLabel}` : "Choose a model"}
+              onClick={() => toggle("model")}
+            >
+              <ModelIcon />
+              <span className={cn(chipText, "max-w-[160px]")}>{modelLabel}</span>
+              <CaretIcon />
             </button>
           )}
           {local && (
@@ -233,6 +336,65 @@ export function Composer({ projects, project, onSelectProject }: Props) {
               />
             ))}
             <MenuNote quiet>The run starts from this branch.</MenuNote>
+          </Menu>
+        </Popover>
+      )}
+      {menu === "model" && (
+        <Popover anchor={modelChip} onClose={close} label="Choose a model">
+          <Menu>
+            <MenuHead>
+              <span>Model</span>
+            </MenuHead>
+            <MenuItem
+              icon={<ModelIcon />}
+              name="Claude Code"
+              sub="Your Claude login, when you're signed in"
+              checked={!chosen}
+              disabled={savingModel}
+              onClick={() => void clearModel()}
+            />
+            {models === null ? (
+              <MenuNote>Loading models…</MenuNote>
+            ) : listed.length === 0 ? (
+              <MenuNote>
+                <button type="button" className="text-primary" onClick={() => navigate("/account")}>
+                  Add an API key
+                </button>{" "}
+                to call a model with your own account.
+              </MenuNote>
+            ) : (
+              listed.map((group) => (
+                <div key={group.id}>
+                  <MenuSeparator />
+                  <MenuHead>
+                    <span>{group.label}</span>
+                  </MenuHead>
+                  {group.error ? (
+                    <MenuNote>{group.error}</MenuNote>
+                  ) : group.models.every((model) => !model.runnable) ? (
+                    <MenuNote>This key's models can't be used for a run yet.</MenuNote>
+                  ) : (
+                    group.models
+                      .filter((model) => model.runnable)
+                      .map((model) => (
+                        <MenuItem
+                          key={model.id}
+                          icon={<ModelIcon />}
+                          name={model.id}
+                          sub={model.name !== model.id ? model.name : undefined}
+                          mono
+                          checked={group.active && group.selected === model.id}
+                          disabled={savingModel}
+                          onClick={() => void pickModel(group.id, model.id)}
+                        />
+                      ))
+                  )}
+                </div>
+              ))
+            )}
+            <MenuNote quiet>
+              A picked model is called with your API key. Claude Code is used when none is picked.
+            </MenuNote>
           </Menu>
         </Popover>
       )}

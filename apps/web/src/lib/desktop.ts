@@ -21,11 +21,27 @@ export interface RunBranch {
   base: string;
 }
 
-/** All the page ever learns about the Anthropic key; the key itself stays in the desktop app. */
+/** All the page ever learns about a provider key; the key itself stays in the desktop app. */
 export interface KeyStatus {
   /** "saved" in the keychain, "dev" from packages/engine/.env in development, or none. */
   source: "saved" | "dev" | null;
   last4: string | null;
+}
+
+/** A model the saved key can call. */
+export interface ListedModel {
+  id: string;
+  name: string;
+  /** The engine can budget a run on this id. */
+  runnable: boolean;
+}
+
+/** Models for one key, and the id the user picked when it is still in the list. */
+export interface ModelList {
+  models: ListedModel[];
+  selected: string | null;
+  /** The next run calls this provider's selected model. */
+  active: boolean;
 }
 
 /** The Claude Code login on this computer. Orca runs agents through it first, before any API key. */
@@ -52,9 +68,14 @@ export interface DesktopBridge {
   /** Starts Claude Code without a prompt to see who is signed in. Takes a moment; costs nothing. */
   claudeLogin(): Promise<ClaudeLoginStatus>;
   keyStatus(provider: string): Promise<KeyStatus>;
-  /** Checks the key with Anthropic, then stores it encrypted on this computer. */
+  /** Checks the key with its provider, then stores it encrypted on this computer. */
   saveKey(key: string, provider: string): Promise<KeyStatus>;
   removeKey(provider: string): Promise<KeyStatus>;
+  /** Models this key can call, plus the one last picked. */
+  models(provider: string): Promise<ModelList>;
+  saveModel(provider: string, model: string): Promise<ModelList>;
+  /** The next run uses Claude Code again, until a model is picked. */
+  clearModel(): Promise<void>;
   /** The run's events so far; none if it hasn't started in this app session. */
   runAttach(runId: string): Promise<RunEvent[]>;
   /** Starts a real agent run, unless it is already going. Returns its events so far. */

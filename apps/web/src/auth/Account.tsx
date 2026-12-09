@@ -2,7 +2,14 @@ import { useCallback, useEffect, useState, type SyntheticEvent, type ReactNode }
 import { OrcaMark } from "../components/icons";
 import { Badge } from "../components/ui/badge";
 import { Button, buttonVariants } from "../components/ui/button";
-import { bridgeError, desktop, type ClaudeLoginStatus, type DesktopBridge, type KeyStatus } from "../lib/desktop";
+import {
+  bridgeError,
+  desktop,
+  type ClaudeLoginStatus,
+  type DesktopBridge,
+  type KeyStatus,
+  type ListedModel,
+} from "../lib/desktop";
 import { cn } from "../lib/utils";
 import { clearQuery, Link, navigate, useLocation } from "../router";
 import { appUrl, authClient, describeError, type SocialProvider } from "./client";
@@ -16,6 +23,7 @@ type APIKeySection = {
   description: string;
   apiKeyLink: string;
   provider: string;
+  placeholder: string;
 };
 // api keys sections for desktop app
 const APIKeySections: APIKeySection[] = [
@@ -25,14 +33,15 @@ const APIKeySections: APIKeySection[] = [
       "Agents call Claude with your own key, billed to your Anthropic account. It's encrypted with this computer's keychain and never sent to Orca's servers.",
     apiKeyLink: "https://console.anthropic.com/settings/keys",
     provider: "anthropic",
+    placeholder: "sk-ant-…",
   },
-
   {
-    title: "Gork API key",
+    title: "Grok API key",
     description:
-      "Agents call Gork with your own key, billed to your Gork account. It's encrypted with this computer's keychain and never sent to Orca's servers.",
+      "Agents call Grok with your own key, billed to your xAI account. It's encrypted with this computer's keychain and never sent to Orca's servers.",
     apiKeyLink: "https://grok.com/dashboard/api-keys",
-    provider: "gork",
+    provider: "grok",
+    placeholder: "xai-…",
   },
 ];
 
@@ -113,6 +122,7 @@ export function Account({ session }: { session: SessionData }) {
                 description={section.description}
                 apiKeyLink={section.apiKeyLink}
                 provider={section.provider}
+                placeholder={section.placeholder}
               />
             );
           }
@@ -265,28 +275,73 @@ function ClaudeCodeSection({ bridge }: { bridge: DesktopBridge }) {
   );
 }
 
-/** The user's Anthropic key, kept by the desktop app. The page sends a new key but never reads one back. */
+/** A provider key kept by the desktop app. The page sends a new key but never reads one back. */
 function ApiKeySection({
   bridge,
   title,
   description,
   apiKeyLink,
   provider,
+  placeholder,
 }: {
   bridge: DesktopBridge;
   title: string;
   description: string;
   apiKeyLink: string;
   provider: string;
+  placeholder: string;
 }) {
   const [status, setStatus] = useState<KeyStatus | null>(null);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
+  const [models, setModels] = useState<ListedModel[] | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [modelsNote, setModelsNote] = useState<string | null>(null);
 
   useEffect(() => {
     bridge.keyStatus(provider).then(setStatus, () => setStatus({ source: null, last4: null }));
-  }, [bridge]);
+  }, [bridge, provider]);
+
+  // The list is whatever this key can call right now, so a replaced key loads a new list.
+  useEffect(() => {
+    if (!status?.source) {
+      setModels(null);
+      setSelected(null);
+      setModelsNote(null);
+      return;
+    }
+    let live = true;
+    setModels(null);
+    bridge
+      .models(provider)
+      .then((list) => {
+        if (!live) return;
+        setModels(list.models);
+        setSelected(list.selected);
+      })
+      .catch((err) => {
+        if (!live) return;
+        setModels([]);
+        setModelsNote(bridgeError(err));
+      });
+    return () => {
+      live = false;
+    };
+  }, [bridge, provider, status?.source, status?.last4]);
+
+  const pick = async (id: string) => {
+    const previous = selected;
+    setSelected(id);
+    setModelsNote(null);
+    try {
+      const list = await bridge.saveModel(provider, id);
+      setSelected(list.selected);
+    } catch (err) {
+      setSelected(previous);
+      setModelsNote(bridgeError(err));
+    }
+  };
 
   const submit = async (e: SyntheticEvent) => {
     e.preventDefault();
@@ -364,7 +419,7 @@ function ApiKeySection({
           id={`acct-api-key-${provider.toLowerCase()}`}
           autoComplete="off"
           spellCheck={false}
-          placeholder="sk-ant-…"
+          placeholder={placeholder}
           required
           value={key}
           onChange={(e) => setKey(e.target.value)}
@@ -372,6 +427,42 @@ function ApiKeySection({
         <Submit className="self-start" busy={busy} disabled={!key.trim()}>
           Check and save
         </Submit>
+        {status?.source && (
+          <fieldset className="flex flex-col gap-1.5">
+            <legend className="text-[13px] font-semibold">Model</legend>
+            <p className="text-[12.5px] leading-[1.5] text-muted-foreground">
+              Chat models this key can call. The one you pick is saved on this computer.
+            </p>
+            {modelsNote && <Notice tone="error">{modelsNote}</Notice>}
+            {models === null ? (
+              <p className="text-muted-foreground">Loading models…</p>
+            ) : models.length === 0 ? (
+              <Notice tone="info">This key didn't return any chat models.</Notice>
+            ) : (
+              <ul className={cn(list, "max-h-64 overflow-auto")}>
+                {models.map((model) => (
+                  <li key={model.id}>
+                    <label className={cn(item, "w-full cursor-pointer")}>
+                      <input
+                        type="radio"
+                        name={`acct-model-${provider}`}
+                        className="size-3.5 shrink-0 accent-primary"
+                        checked={selected === model.id}
+                        onChange={() => void pick(model.id)}
+                      />
+                      <span className="min-w-0">
+                        <span className="block truncate font-mono text-xs">{model.id}</span>
+                        {model.name !== model.id && (
+                          <span className="block truncate text-xs text-muted-foreground">{model.name}</span>
+                        )}
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </fieldset>
+        )}
       </form>
     </Section>
   );
