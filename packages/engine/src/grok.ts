@@ -14,6 +14,21 @@ const MAX_TOKENS = 32_000;
  */
 const REQUEST_TIMEOUT_MS = 900_000;
 
+/**
+ * A request Grok couldn't answer, after retries. Same contract as `Anthropic.APIError` for callers that fail one
+ * task and carry on: `auth` marks a rejected key, which fails every request the same way.
+ */
+export class GrokApiError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly auth = false,
+  ) {
+    super(message);
+    this.name = "GrokApiError";
+  }
+}
+
 export type GrokStop = "end_turn" | "tool_use" | "max_tokens" | "refusal";
 
 export interface GrokCompletion {
@@ -164,6 +179,9 @@ interface ChatDelta {
   tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
 }
 
+/** Chat-completions finish reasons that mean the reply is complete. */
+const FINISHED = new Set(["stop", "tool_calls", "function_call", "length", "content_filter"]);
+
 export function grokCompletion(assembled: Assembled): GrokCompletion {
   const content: Anthropic.Beta.BetaContentBlockParam[] = [];
   if (assembled.text) content.push({ type: "text", text: assembled.text });
@@ -180,6 +198,9 @@ export function grokCompletion(assembled: Assembled): GrokCompletion {
     content.push({ type: "tool_use", id: call.id || `call_${index}`, name: call.name, input });
   }
   const toolUse = content.some((block) => block.type === "tool_use");
+  // A stream that closed without a known finish reason was cut off, so it can't count as a finished reply.
+  if (!assembled.finish || !FINISHED.has(assembled.finish))
+    throw new GrokApiError(`Grok's reply ended early (finish reason: ${assembled.finish ?? "none"}). Try again.`);
   const stopReason: GrokStop =
     assembled.finish === "length"
       ? "max_tokens"
@@ -217,11 +238,11 @@ export function grokClient({ apiKey, maxRetries = 2 }: { apiKey?: string; maxRet
         const res = await post(body, key, maxRetries);
         const chunks = await readSse(res, onText);
         const assembled = assembleChat(chunks);
-        if (!assembled.usage) throw new Error("Grok didn't report token usage, so the run can't be budgeted.");
+        if (!assembled.usage) throw new GrokApiError("Grok didn't report token usage, so the run can't be budgeted.");
         return grokCompletion(assembled);
       } catch (err) {
         // The abort covers the stream too, so it usually fires here, while the body is still arriving.
-        if (isTimeout(err)) throw new Error("Grok was still thinking when the request timed out. Try again.");
+        if (isTimeout(err)) throw new GrokApiError("Grok was still thinking when the request timed out. Try again.");
         throw err;
       }
     },
@@ -240,20 +261,20 @@ async function post(body: string, key: string, maxRetries: number): Promise<Resp
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
-      if (isTimeout(err)) throw new Error("Grok was still thinking when the request timed out. Try again.");
-      if (attempt === maxRetries) throw new Error(last);
+      if (isTimeout(err)) throw new GrokApiError("Grok was still thinking when the request timed out. Try again.");
+      if (attempt === maxRetries) throw new GrokApiError(last);
       await wait(attempt);
       continue;
     }
     if (res.ok) return res;
     await res.body?.cancel();
-    if (res.status === 401 || res.status === 403) throw new Error("Grok didn't accept that key.");
+    if (res.status === 401 || res.status === 403) throw new GrokApiError("Grok didn't accept that key.", res.status, true);
     last = `Grok couldn't answer (HTTP ${res.status}).`;
     const retry = res.status === 408 || res.status === 429 || res.status >= 500;
-    if (!retry || attempt === maxRetries) throw new Error(last);
+    if (!retry || attempt === maxRetries) throw new GrokApiError(last, res.status);
     await wait(attempt);
   }
-  throw new Error(last);
+  throw new GrokApiError(last);
 }
 
 async function readSse(res: Response, onText: (text: string) => void): Promise<unknown[]> {

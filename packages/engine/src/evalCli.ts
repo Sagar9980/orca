@@ -40,15 +40,16 @@ const fail = (message: string): never => {
   console.error(message);
   process.exit(1);
 };
+let keyName = "ANTHROPIC_API_KEY";
 try {
-  modelInfo(model);
+  if (modelInfo(model).provider === "grok") keyName = "GROK_API_KEY";
 } catch (err) {
   fail((err as Error).message);
 }
 if (!Number.isFinite(maxUsd) || maxUsd <= 0) fail(`--budget must be a positive number of US dollars per task.`);
 if (!Number.isInteger(maxTurns) || maxTurns <= 0) fail(`--turns must be a positive whole number.`);
 if (!Number.isInteger(repeat) || repeat <= 0) fail(`--repeat must be a positive whole number.`);
-if (!process.env.ANTHROPIC_API_KEY) fail("Set ANTHROPIC_API_KEY in packages/engine/.env (see .env.example).");
+if (!process.env[keyName]) fail(`Set ${keyName} in packages/engine/.env (see .env.example).`);
 
 const tasks = await loadTasks(undefined, positionals).catch((err: Error) => fail(err.message));
 const baseline = values.baseline ? await readBaseline(values.baseline) : null;

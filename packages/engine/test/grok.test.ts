@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { assembleChat, grokClient, grokCompletion, grokTools, toGrokMessages } from "../src/grok.js";
+import { assembleChat, GrokApiError, grokClient, grokCompletion, grokTools, toGrokMessages } from "../src/grok.js";
 import { costUsd } from "../src/models.js";
 
 describe("Grok message translation", () => {
@@ -127,7 +127,7 @@ describe("Grok chat completions", () => {
         messages: [],
         onText: () => {},
       }),
-    ).rejects.toThrow(/didn't accept/);
+    ).rejects.toMatchObject({ name: "GrokApiError", status: 401, auth: true });
     expect(calls).toBe(1);
   });
 
@@ -136,5 +136,21 @@ describe("Grok chat completions", () => {
     const cut = grokCompletion(assembleChat([{ choices: [{ finish_reason: "length", message: { content: "cut" } }] }]));
     expect(refusal.stopReason).toBe("refusal");
     expect(cut.stopReason).toBe("max_tokens");
+  });
+
+  it("rejects a reply that ended without a known finish reason", () => {
+    const partial = assembleChat([{ choices: [{ delta: { content: "half a" } }] }]);
+    expect(() => grokCompletion(partial)).toThrow(GrokApiError);
+    const odd = assembleChat([{ choices: [{ finish_reason: "mystery", message: { content: "x" } }] }]);
+    expect(() => grokCompletion(odd)).toThrow(/ended early/);
+  });
+
+  it("gives up on a server that keeps failing with an API error the eval can record", async () => {
+    globalThis.fetch = (async () => new Response("busy", { status: 503 })) as typeof fetch;
+    const err = await grokClient({ apiKey: "k", maxRetries: 0 })
+      .complete({ model: "grok-4.7", system: "", messages: [], onText: () => {} })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GrokApiError);
+    expect(err).toMatchObject({ status: 503, auth: false });
   });
 });
