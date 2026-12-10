@@ -78,6 +78,19 @@ export async function removeProject(id: string): Promise<void> {
   set({ projects: state.projects.filter((p) => p.id !== id) });
 }
 
+/**
+ * Another attempt at a run that failed. The finished run keeps its event log and its branch; the desktop app
+ * will not start that same run again, so this is a new run with the same idea, branch, budget and worktree.
+ */
+export function rerun(projectId: string, run: RunSummary): Promise<RunSummary> {
+  return startRun(projectId, {
+    title: run.title,
+    branch: run.branch,
+    budgetUsd: run.budgetUsd,
+    worktree: run.worktree,
+  });
+}
+
 export async function startRun(projectId: string, input: CreateRunInput): Promise<RunSummary> {
   const { run } = await api<{ run: RunSummary }>(`/api/projects/${encodeURIComponent(projectId)}/runs`, {
     method: "POST",
