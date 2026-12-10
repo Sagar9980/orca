@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Command } from "@langchain/langgraph";
 import { beforeAll, describe, expect, it } from "vitest";
+import type { GrokClient } from "../src/grok.js";
 import { buildWorker, type WorkerEvent } from "../src/worker.js";
 import { endTurn, exists, scriptedClient, testRepo, toolTurn, usage } from "./helpers.js";
 
@@ -129,6 +130,46 @@ describe("recovery", () => {
     expect(r.state.stopReason).toBe("max_tokens");
     expect(r.events.some((e) => e.kind === "tool_result")).toBe(false);
     expect(await fs.readdir(root)).not.toContain("cut.js");
+  });
+
+  it("runs a priced Grok model through the same tools, and budgets it at Grok rates", async () => {
+    const small = { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 };
+    let turn = 0;
+    const grok: GrokClient = {
+      async complete({ messages, onText }) {
+        turn++;
+        if (turn === 1) {
+          return {
+            content: [{ type: "tool_use", id: "r", name: "read_file", input: { path: "package.json" } }],
+            stopReason: "tool_use",
+            usage: small,
+          };
+        }
+        const last = messages[messages.length - 1];
+        expect(last?.role).toBe("user");
+        expect(JSON.stringify(last?.content)).toContain("tool_result");
+        onText("Done.");
+        return { content: [{ type: "text", text: "Done." }], stopReason: "end_turn", usage: small };
+      },
+    };
+    const r = await run(() => endTurn(), { model: "grok-4.7", grok });
+    expect(r.events).toContainEqual(expect.objectContaining({ kind: "text", text: "Done." }));
+    expect(r.events).toContainEqual(expect.objectContaining({ kind: "tool_result", id: "r", isError: false }));
+    expect(r.state.stopReason).toBe("end_turn");
+
+    // 200k uncached input tokens at $2 / million is $0.40, over a $0.10 cap.
+    const priced: GrokClient = {
+      async complete() {
+        return {
+          content: [{ type: "tool_use", id: "r", name: "read_file", input: { path: "package.json" } }],
+          stopReason: "tool_use",
+          usage: { input: 200_000, output: 0, cacheRead: 0, cacheWrite: 0 },
+        };
+      },
+    };
+    const over = await run(() => endTurn(), { model: "grok-4.7", grok: priced, maxUsd: 0.1 });
+    expect(over.state.limit).toBe("budget");
+    expect(over.events.some((e) => e.kind === "tool_result")).toBe(false);
   });
 
   it("sends tool errors back to the model so it can recover", async () => {

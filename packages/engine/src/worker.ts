@@ -9,13 +9,14 @@ import {
   type BaseCheckpointSaver,
   type LangGraphRunnableConfig,
 } from "@langchain/langgraph";
+import { grokClient, type GrokClient } from "./grok.js";
 import { costUsd, DEFAULT_MODEL, modelInfo, type Usage } from "./models.js";
 import { decide, type Decision } from "./policy.js";
 import { runTool, toolDefinitions } from "./tools.js";
 
 // The worker loop: model -> gate -> tools -> model ... until the model stops calling tools or a limit is hit.
-// The model node calls @anthropic-ai/sdk directly instead of @langchain/anthropic, so thinking blocks go back
-// unchanged, refusals can fall back server side, and effort / caching are set exactly (plan.md, section 5).
+// Claude goes through @anthropic-ai/sdk directly, so thinking blocks go back unchanged (plan.md, section 5).
+// Grok goes through xAI chat completions; the reply is turned into the same blocks the rest of the loop stores.
 
 export type { Usage };
 
@@ -67,9 +68,14 @@ export interface WorkerOptions {
   root: string;
   /** Commit each step: true on a run's own branch, false (the default) in the user's own folder. */
   commits?: boolean;
-  /** The user's Anthropic key; falls back to ANTHROPIC_API_KEY. Ignored when `client` is passed. */
+  /**
+   * The user's key for whichever provider `model` uses. Anthropic falls back to ANTHROPIC_API_KEY, Grok to
+   * GROK_API_KEY. Ignored when `client` or `grok` is passed.
+   */
   apiKey?: string;
   client?: Anthropic;
+  /** Scripted Grok replies in tests. A priced Grok model uses this instead of `client`. */
+  grok?: GrokClient;
   /** One of `MODELS` in models.ts. Defaults to Haiku while developing. */
   model?: string;
   maxTurns?: number;
@@ -106,62 +112,56 @@ export function buildWorker({
   maxFailedRounds = 3,
   maxRepeats = 3,
   apiKey,
-  client = new Anthropic({ apiKey, maxRetries }),
+  client,
+  grok,
   checkpointer = new MemorySaver(),
 }: WorkerOptions) {
   // Throws for a model without known prices, since its budget couldn't be enforced.
-  const { fallbacks } = modelInfo(model);
+  const info = modelInfo(model);
+  const anthropic = info.provider === "anthropic" ? (client ?? new Anthropic({ apiKey, maxRetries })) : undefined;
+  const grokApi = info.provider === "grok" ? (grok ?? grokClient({ apiKey, maxRetries })) : undefined;
   // NaN or a negative cap would make the limit checks below never fire, so the run would ignore its limits.
   if (!Number.isFinite(maxUsd) || maxUsd <= 0) throw new Error(`maxUsd must be a positive number, got ${maxUsd}`);
   if (!Number.isInteger(maxTurns) || maxTurns <= 0)
     throw new Error(`maxTurns must be a positive integer, got ${maxTurns}`);
 
-  async function callModel(state: WorkerStateType, config: LangGraphRunnableConfig) {
-    const stream = client.beta.messages.stream({
-      model,
-      max_tokens: 64000,
-      system: commits ? SYSTEM_PROMPT + COMMIT_PROMPT : SYSTEM_PROMPT,
-      tools: toolDefinitions,
-      messages: state.messages,
-      thinking: { type: "adaptive" },
-      output_config: { effort: "high" },
-      cache_control: { type: "ephemeral" },
-      // Haiku has no server-side refusal fallback; sending the setting there is an error.
-      ...(fallbacks ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
-    });
-    stream.on("text", (text) => config.writer?.({ kind: "text", text } satisfies WorkerEvent));
-    const message = await stream.finalMessage();
+  const system = commits ? SYSTEM_PROMPT + COMMIT_PROMPT : SYSTEM_PROMPT;
 
-    const usage: Usage = {
-      input: message.usage.input_tokens,
-      output: message.usage.output_tokens,
-      cacheRead: message.usage.cache_read_input_tokens ?? 0,
-      cacheWrite: message.usage.cache_creation_input_tokens ?? 0,
-    };
+  async function callModel(state: WorkerStateType, config: LangGraphRunnableConfig) {
+    const reply = grokApi
+      ? await grokApi.complete({
+          model,
+          system,
+          messages: state.messages,
+          onText: (text) => config.writer?.({ kind: "text", text } satisfies WorkerEvent),
+        })
+      : await callAnthropic(state.messages, config);
+    const usage = reply.usage;
+    const stopReason = reply.stopReason;
+    const content = reply.content;
     const turn = state.turns + 1;
     const costOfTurn = costUsd(model, usage);
     const spentUsd = state.spentUsd + costOfTurn;
-    config.writer?.({ kind: "turn", turn, stopReason: message.stop_reason, usage, spentUsd } satisfies WorkerEvent);
+    config.writer?.({ kind: "turn", turn, stopReason, usage, spentUsd } satisfies WorkerEvent);
 
-    if (message.stop_reason === "refusal") {
-      const why = message.stop_details?.explanation ?? message.stop_details?.category ?? "no reason given";
+    if (stopReason === "refusal") {
       config.writer?.({
         kind: "stopped",
         stopReason: "refusal",
-        detail: `The model declined: ${why}`,
+        detail: `The model declined: ${reply.refusal ?? "no reason given"}`,
       } satisfies WorkerEvent);
-    } else if (message.stop_reason === "max_tokens") {
+    } else if (stopReason === "max_tokens") {
       const detail = "The response hit max_tokens and was cut off, so its tool calls were not run.";
       config.writer?.({ kind: "stopped", stopReason: "max_tokens", detail } satisfies WorkerEvent);
     }
 
-    const calls = message.content.filter((b) => b.type === "tool_use");
+    const calls = content.filter((b): b is Anthropic.Beta.BetaToolUseBlockParam => b.type === "tool_use");
     const signature = JSON.stringify(calls.map((c) => [c.name, c.input]));
     const recentCalls = [...state.recentCalls, signature].slice(-maxRepeats);
 
     // Checked after each response, so a run overshoots its budget by at most one response.
     let stop: { limit: Limit; detail: string } | null = null;
-    if (message.stop_reason === "tool_use") {
+    if (stopReason === "tool_use") {
       if (spentUsd >= maxUsd) stop = { limit: "budget", detail: `spent $${spentUsd.toFixed(4)} of $${maxUsd} budget` };
       else if (turn >= maxTurns) stop = { limit: "turns", detail: `reached ${maxTurns} turns` };
       else if (recentCalls.length === maxRepeats && recentCalls.every((s) => s === signature)) {
@@ -172,13 +172,49 @@ export function buildWorker({
 
     // The whole content goes back as is: thinking blocks must stay unchanged and in order.
     return {
-      messages: [{ role: "assistant" as const, content: message.content }],
+      messages: [{ role: "assistant" as const, content }],
       usage,
       spentUsd: costOfTurn,
       turns: 1,
-      stopReason: message.stop_reason,
+      stopReason,
       limit: stop?.limit ?? null,
       recentCalls,
+    };
+  }
+
+  async function callAnthropic(
+    messages: Anthropic.Beta.BetaMessageParam[],
+    config: LangGraphRunnableConfig,
+  ): Promise<{
+    content: Anthropic.Beta.BetaContentBlockParam[];
+    stopReason: string | null;
+    usage: Usage;
+    refusal?: string;
+  }> {
+    const stream = anthropic!.beta.messages.stream({
+      model,
+      max_tokens: 64000,
+      system,
+      tools: toolDefinitions,
+      messages,
+      thinking: { type: "adaptive" },
+      output_config: { effort: "high" },
+      cache_control: { type: "ephemeral" },
+      // Haiku has no server-side refusal fallback; sending the setting there is an error.
+      ...(info.fallbacks ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+    });
+    stream.on("text", (text) => config.writer?.({ kind: "text", text } satisfies WorkerEvent));
+    const message = await stream.finalMessage();
+    return {
+      content: message.content,
+      stopReason: message.stop_reason,
+      refusal: message.stop_details?.explanation ?? message.stop_details?.category ?? undefined,
+      usage: {
+        input: message.usage.input_tokens,
+        output: message.usage.output_tokens,
+        cacheRead: message.usage.cache_read_input_tokens ?? 0,
+        cacheWrite: message.usage.cache_creation_input_tokens ?? 0,
+      },
     };
   }
 

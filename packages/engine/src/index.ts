@@ -8,7 +8,7 @@ export {
 } from "./worker.js";
 export { decide, type Decision, type Verdict } from "./policy.js";
 export { runTool, toolDefinitions, type ToolName, type ToolResult } from "./tools.js";
-export { costUsd, DEFAULT_MODEL, MODELS, type Usage } from "./models.js";
+export { costUsd, DEFAULT_MODEL, MODELS, modelProvider, type ModelProvider, type Usage } from "./models.js";
 export { startRun, type RunHandle, type StartRunOptions } from "./run.js";
 export { fakeClient } from "./fakeClient.js";
 export { checkClaudeLogin, decideClaudeTool, findClaudeExecutable, type ClaudeLogin } from "./claudeCode.js";

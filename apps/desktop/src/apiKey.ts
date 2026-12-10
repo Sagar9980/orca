@@ -23,12 +23,13 @@ export interface KeyStatus {
 export interface ListedModel {
   id: string;
   name: string;
-  /** The engine can budget a run on this id. Keep in step with MODELS in packages/engine/src/models.ts. */
+  /** The engine can budget a run on this id: it is one of MODELS in the engine. */
   runnable: boolean;
 }
 
-/** Ids a run can budget. Keep in step with MODELS in packages/engine/src/models.ts. */
-const RUNNABLE_MODELS = new Set(["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
+/** Ids a run can budget. Loaded from the engine so a new priced model doesn't need a second list. */
+const runnableModelIds = () =>
+  import("@orca/engine").then((engine) => new Set(Object.keys(engine.MODELS)));
 
 /** Models for one key, plus the one the user picked if it is still in the list. */
 export interface ModelList {
@@ -127,7 +128,7 @@ export async function listModels(input: unknown): Promise<ModelList> {
   const key = await apiKey(provider);
   if (!key) throw new Error("Add an API key first.");
   const models = await fetchModels(key, provider);
-  return toList(provider, models, await readChoices());
+  return toList(provider, models, await readChoices(), await runnableModelIds());
 }
 
 /** Remembers which model to use, and makes it the one the next run calls. The id has to be one this key can call. */
@@ -140,9 +141,9 @@ export async function saveModel(providerInput: unknown, modelInput: unknown): Pr
   const choices = await readChoices();
   choices.models[provider] = id;
   // A model the run can't budget stays the provider's pick, and doesn't take over the next run.
-  if (RUNNABLE_MODELS.has(id)) choices.active = provider;
+  if (list.models.some((m) => m.id === id && m.runnable)) choices.active = provider;
   await writeChoices(choices);
-  return toList(provider, list.models, choices);
+  return toList(provider, list.models, choices, await runnableModelIds());
 }
 
 /** The next run uses Claude Code again, until a model is picked. */
@@ -160,8 +161,13 @@ export async function activeChoice(): Promise<{ provider: Provider; model: strin
   return model ? { provider: active, model } : null;
 }
 
-function toList(provider: Provider, models: { id: string; name: string }[], choices: Choices): ModelList {
-  const listed = models.map((model) => ({ ...model, runnable: RUNNABLE_MODELS.has(model.id) }));
+function toList(
+  provider: Provider,
+  models: { id: string; name: string }[],
+  choices: Choices,
+  runnable: Set<string>,
+): ModelList {
+  const listed = models.map((model) => ({ ...model, runnable: runnable.has(model.id) }));
   const picked = choices.models[provider];
   const selected = picked && listed.some((m) => m.id === picked) ? picked : null;
   return { models: listed, selected, active: choices.active === provider && selected !== null };
