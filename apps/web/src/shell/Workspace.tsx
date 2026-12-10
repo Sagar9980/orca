@@ -13,7 +13,7 @@ import { formatClock } from "../lib/labels";
 import { RUN_TONE } from "../lib/tones";
 import { cn } from "../lib/utils";
 import { Link, navigate } from "../router";
-import { rerun, saveRunStatus } from "../projects/store";
+import { rerun, saveRunStatus, takeStartOnOpen, willStartOnOpen } from "../projects/store";
 import { createDemoSource } from "../run/demoSource";
 import { createDesktopSource } from "../run/desktopSource";
 import { useRun } from "../run/useRun";
@@ -57,6 +57,11 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
   );
   useEffect(() => () => source.close?.(), [source]);
   const { state, send } = useRun(source);
+  // A run the user just created starts by itself; one reopened later waits for Start, so a page view spends nothing.
+  const autoStart = useMemo(() => Boolean(folder) && willStartOnOpen(run.id), [run.id, folder]);
+  useEffect(() => {
+    if (autoStart && takeStartOnOpen(run.id)) send({ type: "run.create", idea: run.title });
+  }, [autoStart, send]);
   // Report each status change of a real run, so the run list is right after a reload. The demo isn't saved.
   const liveStatus = state?.run.status;
   useEffect(() => {
@@ -208,8 +213,8 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
           </div>
         ) : folder ? (
           <Boot className="min-h-[50vh] gap-3.5 font-sans [&_b]:font-medium [&_b]:text-foreground [&_p]:max-w-[520px] [&_p]:leading-[1.55]">
-            {state ? (
-              <p>{state.run.summary ?? "Starting…"}</p>
+            {state || (autoStart && !startError) ? (
+              <p>{state?.run.summary ?? "Starting…"}</p>
             ) : (
               <>
                 {run.worktree === false ? (

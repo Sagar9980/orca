@@ -183,7 +183,7 @@ export function ProjectScreen({ project }: { project: Project }) {
     const created = [];
     try {
       for (const run of failed) created.push(await rerun(project.id, run));
-      shell.toast(`${created.length} reruns are ready. Open one and press Start.`, "success");
+      shell.toast(`${created.length} reruns are ready. Each starts when you open it.`, "success");
     } catch (err) {
       shell.toast(err instanceof Error ? err.message : "Couldn't rerun the failed runs.", "error");
     } finally {

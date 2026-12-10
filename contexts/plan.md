@@ -110,7 +110,8 @@ app alongside the CLI, which stays as a quick way to debug the engine on its own
 - [x] Run the engine in the desktop app (`apps/desktop/src/runs.ts`). IPC calls `orca:run-start`, `orca:run-attach`
       and `orca:run-command`, plus the `orca:run-event` channel. Same `fromOrca` guard as today.
 - [x] Turn node output into `RunEvent`s (`startRun` in `packages/engine/src/run.ts`). `DesktopRunSource` in
-      `apps/web/src/run/` implements `RunSource`. A run only starts from its Start button, never by opening a page.
+      `apps/web/src/run/` implements `RunSource`. A new run starts as soon as the user creates it; reopening a run
+      never starts it.
 - [x] Interrupts appear as `HumanCard`s, and the answer resumes the graph. Pause takes effect between turns.
 - [x] `ORCA_FAKE_MODEL=1` runs the real graph and gate on scripted model replies, so the UI can be tried for free.
 - [x] Check it end to end in the app: a fake run, then one real Haiku run.

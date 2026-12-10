@@ -91,11 +91,24 @@ export function rerun(projectId: string, run: RunSummary): Promise<RunSummary> {
   });
 }
 
+/**
+ * Runs the user just asked for in this window. Their page starts them as soon as it opens, so there is no
+ * second Start click. Reopening a run later, or after a reload, never starts it.
+ */
+const startOnOpen = new Set<string>();
+
+/** True while `runId` is waiting for its page to start it. */
+export const willStartOnOpen = (runId: string) => startOnOpen.has(runId);
+
+/** Claims the start for `runId`, once: true only for the first caller. */
+export const takeStartOnOpen = (runId: string) => startOnOpen.delete(runId);
+
 export async function startRun(projectId: string, input: CreateRunInput): Promise<RunSummary> {
   const { run } = await api<{ run: RunSummary }>(`/api/projects/${encodeURIComponent(projectId)}/runs`, {
     method: "POST",
     body: input,
   });
+  startOnOpen.add(run.id);
   set({
     projects: state.projects.map((p) => (p.id === projectId ? { ...p, runs: [run, ...p.runs] } : p)),
   });
