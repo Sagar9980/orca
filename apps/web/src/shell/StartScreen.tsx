@@ -76,7 +76,7 @@ function RunRow({
           <Button
             variant="outline"
             size="sm"
-            className="pointer-events-auto h-7 shrink-0 px-2.5"
+            className="pointer-events-auto relative z-10 h-7 shrink-0 px-2.5"
             disabled={busy || locked}
             onClick={again}
           >
@@ -174,18 +174,31 @@ export function ProjectScreen({ project }: { project: Project }) {
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [rerunning, setRerunning] = useState(false);
+  // Failed runs a bulk rerun already copied, so pressing it again after a partial failure retries only the rest.
+  const [rerunIds, setRerunIds] = useState<ReadonlySet<string>>(() => new Set());
   const missing = project.source === "local" && !project.folder;
-  const failed = project.runs.filter((run) => run.status === "failed");
+  const failed = project.runs.filter((run) => run.status === "failed" && !rerunIds.has(run.id));
 
   const rerunFailed = async () => {
-    if (rerunning || failed.length < 2) return;
+    if (rerunning || !failed.length) return;
     setRerunning(true);
-    const created = [];
+    let created = 0;
     try {
-      for (const run of failed) created.push(await rerun(project.id, run));
-      shell.toast(`${created.length} reruns are ready. Each starts when you open it.`, "success");
+      for (const run of failed) {
+        await rerun(project.id, run);
+        created++;
+        setRerunIds((ids) => new Set(ids).add(run.id));
+      }
+      shell.toast(`${created} reruns are ready. Open each one to start it.`, "success");
     } catch (err) {
-      shell.toast(err instanceof Error ? err.message : "Couldn't rerun the failed runs.", "error");
+      const why = err instanceof Error ? err.message : "Couldn't rerun the failed runs.";
+      const left = failed.length - created;
+      shell.toast(
+        created
+          ? `Made ${created} of ${failed.length} reruns, then: ${why} Rerun again for the other ${left}.`
+          : why,
+        "error",
+      );
     } finally {
       setRerunning(false);
     }
@@ -219,7 +232,7 @@ export function ProjectScreen({ project }: { project: Project }) {
           <section className={list} aria-label={`Runs in ${project.name}`}>
             <div className="flex items-center justify-between gap-3 px-3">
               <h2 className="eyebrow my-1.5 text-faint">Runs</h2>
-              {failed.length > 1 && (
+              {(failed.length > 1 || (failed.length > 0 && rerunIds.size > 0)) && (
                 <Button variant="outline" size="sm" className="h-7" disabled={rerunning} onClick={() => void rerunFailed()}>
                   <PlayIcon />
                   {rerunning ? "Rerunning…" : `Rerun ${failed.length} failed`}
