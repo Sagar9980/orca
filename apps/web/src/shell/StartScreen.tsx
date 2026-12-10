@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import type { Project, RunSummary } from "@orca/shared";
-import { MenuIcon, OrcaMark } from "../components/icons";
+import { MenuIcon, OrcaMark, PlayIcon } from "../components/icons";
 import { StatusDot } from "../components/StatusDot";
 import { Button } from "../components/ui/button";
 import { desktop } from "../lib/desktop";
 import { readPref, writePref } from "../lib/hooks";
-import { removeProject, useProjects } from "../projects/store";
+import { removeProject, rerun, useProjects } from "../projects/store";
 import { Link, navigate } from "../router";
 import { Composer } from "./Composer";
 import { useShell } from "./context";
@@ -30,21 +30,70 @@ const column = "flex w-[min(700px,100%)] flex-col gap-[22px]";
 const list = "flex flex-col gap-0.5";
 const title = "font-display text-[clamp(28px,4vw,38px)] leading-[1.08] font-[720] tracking-[-0.03em] text-balance wrap-anywhere";
 
-function RunRow({ run, project, showProject }: { run: RunSummary; project: Project; showProject?: boolean }) {
+function RunRow({
+  run,
+  project,
+  showProject,
+  locked,
+}: {
+  run: RunSummary;
+  project: Project;
+  showProject?: boolean;
+  /** True while every failed run in this project is being rerun, so one row can't start a second copy. */
+  locked?: boolean;
+}) {
+  const shell = useShell();
+  const [busy, setBusy] = useState(false);
+  const failed = run.status === "failed";
+
+  const again = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (busy) return;
+    setBusy(true);
+    void rerun(project.id, run)
+      .then((created) => navigate(`/p/${project.slug}/r/${created.id}`))
+      .catch((err: unknown) => {
+        shell.toast(err instanceof Error ? err.message : "Couldn't rerun.", "error");
+        setBusy(false);
+      });
+  };
+
   return (
-    <Link
-      to={`/p/${project.slug}/r/${run.id}`}
-      className="grid grid-cols-[10px_minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-foreground no-underline hover:bg-panel"
-    >
-      <StatusDot status={run.status} />
-      <span className="truncate text-[13.5px]">
-        {run.title}
-        {showProject && <small className="ml-2 font-mono text-[11.5px] text-faint">{project.name}</small>}
+    <div className="relative grid grid-cols-[10px_minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-foreground hover:bg-panel">
+      <Link
+        to={`/p/${project.slug}/r/${run.id}`}
+        className="absolute inset-0 rounded-lg"
+        aria-label={`${run.title}, ${RUN_STATUS_LABEL[run.status]}`}
+      />
+      <StatusDot status={run.status} className="pointer-events-none" />
+      <span className="pointer-events-none flex min-w-0 items-center gap-2">
+        <span className="truncate text-[13.5px]">
+          {run.title}
+          {showProject && <small className="ml-2 font-mono text-[11.5px] text-faint">{project.name}</small>}
+        </span>
+        {failed && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="pointer-events-auto relative z-10 h-7 shrink-0 px-2.5"
+            disabled={busy || locked}
+            onClick={again}
+          >
+            <PlayIcon />
+            {busy ? "Rerunning…" : "Rerun"}
+          </Button>
+        )}
       </span>
-      <span className="font-mono text-[11.5px] whitespace-nowrap text-faint">
+      <span
+        className={cn(
+          "pointer-events-none font-mono text-[11.5px] whitespace-nowrap text-faint",
+          failed && "max-[780px]:sr-only",
+        )}
+      >
         {run.status === "needs_human" ? "needs you" : `${RUN_STATUS_LABEL[run.status].toLowerCase()} · ${timeAgo(run.createdAt)}`}
       </span>
-    </Link>
+    </div>
   );
 }
 
@@ -124,7 +173,36 @@ export function ProjectScreen({ project }: { project: Project }) {
   const shell = useShell();
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [rerunning, setRerunning] = useState(false);
+  // Failed runs a bulk rerun already copied, so pressing it again after a partial failure retries only the rest.
+  const [rerunIds, setRerunIds] = useState<ReadonlySet<string>>(() => new Set());
   const missing = project.source === "local" && !project.folder;
+  const failed = project.runs.filter((run) => run.status === "failed" && !rerunIds.has(run.id));
+
+  const rerunFailed = async () => {
+    if (rerunning || !failed.length) return;
+    setRerunning(true);
+    let created = 0;
+    try {
+      for (const run of failed) {
+        await rerun(project.id, run);
+        created++;
+        setRerunIds((ids) => new Set(ids).add(run.id));
+      }
+      shell.toast(`${created} reruns are ready. Open each one to start it.`, "success");
+    } catch (err) {
+      const why = err instanceof Error ? err.message : "Couldn't rerun the failed runs.";
+      const left = failed.length - created;
+      shell.toast(
+        created
+          ? `Made ${created} of ${failed.length} reruns, then: ${why} Rerun again for the other ${left}.`
+          : why,
+        "error",
+      );
+    } finally {
+      setRerunning(false);
+    }
+  };
 
   const remove = async () => {
     setRemoving(true);
@@ -152,11 +230,19 @@ export function ProjectScreen({ project }: { project: Project }) {
           </div>
           <Composer projects={projects} project={project} onSelectProject={(p) => navigate(`/p/${p.slug}`)} />
           <section className={list} aria-label={`Runs in ${project.name}`}>
-            <h2 className="eyebrow mx-3 my-1.5 text-faint">Runs</h2>
+            <div className="flex items-center justify-between gap-3 px-3">
+              <h2 className="eyebrow my-1.5 text-faint">Runs</h2>
+              {(failed.length > 1 || (failed.length > 0 && rerunIds.size > 0)) && (
+                <Button variant="outline" size="sm" className="h-7" disabled={rerunning} onClick={() => void rerunFailed()}>
+                  <PlayIcon />
+                  {rerunning ? "Rerunning…" : `Rerun ${failed.length} failed`}
+                </Button>
+              )}
+            </div>
             {project.runs.length === 0 ? (
               <p className="px-3 py-2 text-[13.5px] text-faint">No runs yet. Describe what to build and Orca starts the first one.</p>
             ) : (
-              project.runs.map((run) => <RunRow key={run.id} run={run} project={project} />)
+              project.runs.map((run) => <RunRow key={run.id} run={run} project={project} locked={rerunning} />)
             )}
           </section>
           <div className="flex flex-wrap items-center justify-center gap-2.5 border-t pt-[18px] text-center text-[13px] text-muted-foreground">

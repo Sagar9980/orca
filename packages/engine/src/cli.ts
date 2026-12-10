@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { Command } from "@langchain/langgraph";
-import { DEFAULT_MODEL } from "./models.js";
+import { DEFAULT_MODEL, modelInfo } from "./models.js";
 import { buildWorker, type ApprovalAnswer, type ApprovalRequest, type WorkerEvent } from "./worker.js";
 import { closeWorkspace, fixtureRepo, openWorkspace } from "./workspace.js";
 
@@ -41,8 +41,16 @@ if (!Number.isInteger(maxTurns) || maxTurns <= 0) {
   process.exit(1);
 }
 
-if (!process.env.ANTHROPIC_API_KEY) {
-  console.error("Set ANTHROPIC_API_KEY in packages/engine/.env (see .env.example).");
+let provider: ReturnType<typeof modelInfo>["provider"];
+try {
+  provider = modelInfo(model).provider;
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+}
+const keyName = provider === "grok" ? "GROK_API_KEY" : "ANTHROPIC_API_KEY";
+if (!process.env[keyName]) {
+  console.error(`Set ${keyName} in packages/engine/.env (see .env.example).`);
   process.exit(1);
 }
 
@@ -55,7 +63,7 @@ console.log(`  ${model}, budget $${maxUsd}, up to ${maxTurns} turns\n`);
 if (ws.dirty)
   console.log("  Note: the repo has uncommitted changes. They stay untouched and aren't part of this run.\n");
 
-const worker = buildWorker({ root: ws.root, model, maxTurns, maxUsd });
+const worker = buildWorker({ root: ws.root, model, maxTurns, maxUsd, apiKey: process.env[keyName] });
 const thread = { configurable: { thread_id: runId } };
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 

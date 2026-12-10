@@ -46,7 +46,7 @@ export interface StartRunOptions {
    * project folder on its current branch and leave the changes uncommitted for the user to review.
    */
   worktree?: boolean;
-  /** The user's Anthropic key; falls back to ANTHROPIC_API_KEY. Never put in events, prompts or logs. */
+  /** The user's key for `model`'s provider. Never put in events, prompts or logs. */
   apiKey?: string;
   /** Pass `fakeClient()` to try runs without spending anything. */
   client?: Anthropic;

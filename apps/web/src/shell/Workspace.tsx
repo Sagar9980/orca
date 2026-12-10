@@ -12,8 +12,8 @@ import { readPref, writePref, useNow } from "../lib/hooks";
 import { formatClock } from "../lib/labels";
 import { RUN_TONE } from "../lib/tones";
 import { cn } from "../lib/utils";
-import { Link } from "../router";
-import { saveRunStatus } from "../projects/store";
+import { Link, navigate } from "../router";
+import { rerun, saveRunStatus, takeStartOnOpen, willStartOnOpen } from "../projects/store";
 import { createDemoSource } from "../run/demoSource";
 import { createDesktopSource } from "../run/desktopSource";
 import { useRun } from "../run/useRun";
@@ -32,6 +32,7 @@ const STATUS_TEXT: Record<string, string> = {
 export function Workspace({ project, run }: { project: Project; run: RunSummary }) {
   const shell = useShell();
   const [startError, setStartError] = useState<string | null>(null);
+  const [rerunning, setRerunning] = useState(false);
   const [copied, setCopied] = useState(false);
   // In the desktop app, with the project's folder on this computer, a real agent works on it. Anywhere else the
   // run plays the example team. One source per run.
@@ -56,6 +57,11 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
   );
   useEffect(() => () => source.close?.(), [source]);
   const { state, send } = useRun(source);
+  // A run the user just created starts by itself; one reopened later waits for Start, so a page view spends nothing.
+  const autoStart = useMemo(() => Boolean(folder) && willStartOnOpen(run.id), [run.id, folder]);
+  useEffect(() => {
+    if (autoStart && takeStartOnOpen(run.id)) send({ type: "run.create", idea: run.title });
+  }, [autoStart, send]);
   // Report each status change of a real run, so the run list is right after a reload. The demo isn't saved.
   const liveStatus = state?.run.status;
   useEffect(() => {
@@ -79,6 +85,16 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
   const paused = live?.status === "paused";
   const now = useNow(1000, Boolean(live) && !finished && !paused);
   const status = live?.status ?? "planning";
+
+  const rerunFailed = () => {
+    setRerunning(true);
+    void rerun(project.id, run)
+      .then((created) => navigate(`/p/${project.slug}/r/${created.id}`))
+      .catch((err: unknown) => {
+        shell.toast(err instanceof Error ? err.message : "Couldn't rerun.", "error");
+        setRerunning(false);
+      });
+  };
 
   const select = (id: string) => {
     setSelectedId(id);
@@ -150,24 +166,28 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
             </span>
           </div>
         )}
-        {live &&
-          (finished ? (
-            !folder && (
-              <Button variant="outline" className="h-8" onClick={() => send({ type: "run.create", idea: run.title })}>
-                <PlayIcon />
-                Replay
-              </Button>
-            )
-          ) : (
-            <Button
-              variant="outline"
-              className="h-8"
-              onClick={() => send({ type: paused ? "run.resume" : "run.pause", runId: live.id })}
-            >
-              {paused ? <PlayIcon /> : <PauseIcon />}
-              {paused ? "Resume" : "Pause"}
-            </Button>
-          ))}
+        {live && finished && folder && status === "failed" && (
+          <Button variant="outline" className="h-8" disabled={rerunning} onClick={rerunFailed}>
+            <PlayIcon />
+            {rerunning ? "Rerunning…" : "Rerun"}
+          </Button>
+        )}
+        {live && finished && !folder && (
+          <Button variant="outline" className="h-8" onClick={() => send({ type: "run.create", idea: run.title })}>
+            <PlayIcon />
+            Replay
+          </Button>
+        )}
+        {live && !finished && (
+          <Button
+            variant="outline"
+            className="h-8"
+            onClick={() => send({ type: paused ? "run.resume" : "run.pause", runId: live.id })}
+          >
+            {paused ? <PlayIcon /> : <PauseIcon />}
+            {paused ? "Resume" : "Pause"}
+          </Button>
+        )}
       </header>
       {!folder && (
         <p className="flex-none border-b bg-warning/7 px-5 py-[7px] text-[12.5px] text-muted-foreground max-[780px]:px-4">
@@ -193,8 +213,8 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
           </div>
         ) : folder ? (
           <Boot className="min-h-[50vh] gap-3.5 font-sans [&_b]:font-medium [&_b]:text-foreground [&_p]:max-w-[520px] [&_p]:leading-[1.55]">
-            {state ? (
-              <p>{state.run.summary ?? "Starting…"}</p>
+            {state || (autoStart && !startError) ? (
+              <p>{state?.run.summary ?? "Starting…"}</p>
             ) : (
               <>
                 {run.worktree === false ? (
