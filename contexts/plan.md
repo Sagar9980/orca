@@ -204,6 +204,9 @@ how a node gets its answer.
 
 ## 7. Not doing yet
 
+Where Orca's data lives (local SQLite first, an optional sync service later) is planned in
+[local-first.md](local-first.md).
+
 - Hosted / cloud runs and "Orca pays" billing.
 - LangSmith or LangGraph Platform; printed logs and our own events come first.
 - Non-technical "zero menu" mode.

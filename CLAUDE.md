@@ -11,6 +11,8 @@ Plans and decisions live in `contexts/`. Read them before starting work on agent
 - Agent engine plan (LangGraph, our own loops, orchestrator, phases): @contexts/plan.md
 - Many agents on one task (orchestrator, roster, fix loop): [contexts/orchestrator.md](contexts/orchestrator.md)
 - Browser and computer control (tools, approval rules, phases): [contexts/computer-control.md](contexts/computer-control.md)
+- Local-first data (SQLite in the desktop app, optional sync later, shipping installers):
+  [contexts/local-first.md](contexts/local-first.md)
 
 ## Repo layout
 
