@@ -144,8 +144,15 @@ function registerBridge() {
   ipcMain.handle(
     "orca:claude-login",
     guard(async () => {
-      const { signedIn, email, plan, detail, executable } = await claudeLogin();
-      return { signedIn, email: email ?? null, plan: plan ?? null, detail: detail ?? null, installed: !!executable };
+      const { signedIn, email, plan, detail, executable, models } = await claudeLogin();
+      return {
+        signedIn,
+        email: email ?? null,
+        plan: plan ?? null,
+        detail: detail ?? null,
+        installed: !!executable,
+        models: models ?? [],
+      };
     }),
   );
 

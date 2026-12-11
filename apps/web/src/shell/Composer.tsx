@@ -4,7 +4,7 @@ import { Notice } from "../auth/ui";
 import { ArrowUpIcon, BranchIcon, CaretIcon, CheckIcon, ModelIcon, PlusIcon } from "../components/icons";
 import { Spinner } from "../components/ui/spinner";
 import { cn } from "../lib/utils";
-import { bridgeError, desktop, type ListedModel } from "../lib/desktop";
+import { bridgeError, desktop, EFFORTS, type ClaudeLoginStatus, type Effort, type ListedModel } from "../lib/desktop";
 import { readPref, writePref } from "../lib/hooks";
 import { navigate } from "../router";
 import { startRun } from "../projects/store";
@@ -34,10 +34,48 @@ interface ModelGroup {
   error: string | null;
 }
 
+const CLAUDE_MODEL_PREF = "orca-claude-model";
+const CLAUDE_EFFORT_PREF = "orca-claude-effort";
+
+/** The Claude Code model and effort picked in the composer, sent with a run that goes to Claude Code. */
+export function claudePick(): { claudeModel?: string; effort?: Effort } {
+  const model = readPref(CLAUDE_MODEL_PREF);
+  const effort = readPref(CLAUDE_EFFORT_PREF) as Effort | null;
+  return {
+    ...(model ? { claudeModel: model } : {}),
+    ...(effort && EFFORTS.includes(effort) ? { effort } : {}),
+  };
+}
+
 /** A setting under the text box: project, branch. */
 const chip =
   "inline-flex h-[30px] max-w-full items-center gap-[7px] rounded-[9px] border bg-panel px-2.5 text-[12.5px] text-foreground hover:border-border-strong aria-expanded:border-primary [&_svg]:size-[13px] [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&>svg:last-child:not(:first-child)]:size-2.5 [&>svg:last-child:not(:first-child)]:text-faint";
 const chipText = "min-w-0 truncate";
+
+/** A chip with a checkbox, for the composer's on/off choices. */
+function ToggleChip({ label, on, title, onToggle }: { label: string; on: boolean; title: string; onToggle(): void }) {
+  return (
+    <button
+      className={cn(chip, "[&_svg]:text-primary-foreground")}
+      type="button"
+      role="switch"
+      aria-checked={on}
+      title={title}
+      onClick={onToggle}
+    >
+      <span
+        className={cn(
+          "grid size-[15px] place-items-center rounded-[4px] border border-border-strong [&_svg]:size-[11px]!",
+          on && "border-primary bg-primary",
+        )}
+        aria-hidden="true"
+      >
+        {on && <CheckIcon />}
+      </span>
+      <span className={chipText}>{label}</span>
+    </button>
+  );
+}
 
 /** "What should Orca build?" box. Starting a run creates it on the server and opens its workspace. */
 export function Composer({ projects, project, onSelectProject }: Props) {
@@ -47,6 +85,9 @@ export function Composer({ projects, project, onSelectProject }: Props) {
   // Worktree (the default): the agent works in a separate copy on its own orca/run-* branch. Off: it works live in
   // the project folder on the branch the folder is on, and leaves its changes there uncommitted.
   const [worktree, setWorktree] = useState(() => readPref("orca-worktree") !== "off");
+  // Team: a Planner, Builder, Tester and Reviewer take the run on instead of a single Builder. Off by default until
+  // the evals show what a team costs against one Builder.
+  const [team, setTeam] = useState(() => readPref("orca-team") === "on");
   /** The branch the project folder is on now; a run without a worktree works on it. */
   const [current, setCurrent] = useState<string | null>(null);
   const [menu, setMenu] = useState<OpenMenu>(null);
@@ -55,6 +96,11 @@ export function Composer({ projects, project, onSelectProject }: Props) {
   /** Models each saved key can call. Null while the desktop app is still asking. */
   const [models, setModels] = useState<ModelGroup[] | null>(null);
   const [savingModel, setSavingModel] = useState(false);
+  /** The Claude Code login and its models. Null until the desktop app has checked. */
+  const [claude, setClaude] = useState<ClaudeLoginStatus | null>(null);
+  // Empty means Claude Code's own default.
+  const [claudeModel, setClaudeModel] = useState(() => readPref(CLAUDE_MODEL_PREF) ?? "");
+  const [effort, setEffort] = useState(() => readPref(CLAUDE_EFFORT_PREF) ?? "");
   const textRef = useRef<HTMLTextAreaElement>(null);
   const projectChip = useRef<HTMLButtonElement>(null);
   const branchChip = useRef<HTMLButtonElement>(null);
@@ -108,6 +154,19 @@ export function Composer({ projects, project, onSelectProject }: Props) {
     };
   }, [project?.folder]);
 
+  // Checked once: it starts Claude Code without a prompt, which takes a moment but costs nothing.
+  useEffect(() => {
+    if (!desktop) return;
+    let live = true;
+    desktop
+      .claudeLogin()
+      .then((login) => live && setClaude(login))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
   useLayoutEffect(() => {
     const el = textRef.current;
     if (!el) return;
@@ -140,6 +199,7 @@ export function Composer({ projects, project, onSelectProject }: Props) {
         branch: runBranch,
         budgetUsd: DEFAULT_RUN_BUDGET_USD,
         worktree: !inFolder,
+        team: local && team,
       });
       setDraft("");
       navigate(`/p/${project.slug}/r/${run.id}`);
@@ -158,7 +218,15 @@ export function Composer({ projects, project, onSelectProject }: Props) {
   const toggle = (m: Exclude<OpenMenu, null>) => setMenu((cur) => (cur === m ? null : m));
   const chosen = models?.find((group) => group.active && group.selected);
   const chosenModel = chosen?.models.find((model) => model.id === chosen.selected);
-  const modelLabel = chosenModel ? (chosenModel.name !== chosenModel.id ? chosenModel.name : chosenModel.id) : "Model";
+  const claudeModels = claude?.signedIn ? claude.models : [];
+  const claudeChoice = claudeModels.find((model) => model.id === claudeModel);
+  // Levels the picked model takes; with Claude Code's default model, any level (it lowers one it can't use).
+  const efforts: readonly string[] = claudeChoice ? claudeChoice.efforts : claudeModels.length ? EFFORTS : [];
+  const modelLabel = chosenModel
+    ? chosenModel.name !== chosenModel.id
+      ? chosenModel.name
+      : chosenModel.id
+    : `${claudeChoice?.name ?? "Claude Code"}${effort && efforts.includes(effort) ? ` · ${effort}` : ""}`;
   const listed = models?.filter((group) => group.models.length > 0 || group.error) ?? [];
 
   const pickModel = async (provider: string, id: string) => {
@@ -181,6 +249,21 @@ export function Composer({ projects, project, onSelectProject }: Props) {
     } finally {
       setSavingModel(false);
     }
+  };
+
+  const pickEffort = (level: string) => {
+    setEffort(level);
+    writePref(CLAUDE_EFFORT_PREF, level);
+  };
+
+  /** Runs go to Claude Code again, on `id` (empty for its default). */
+  const pickClaude = async (id: string) => {
+    if (chosen) await clearModel();
+    setClaudeModel(id);
+    writePref(CLAUDE_MODEL_PREF, id);
+    const levels = claudeModels.find((model) => model.id === id)?.efforts;
+    if (levels && !levels.includes(effort as Effort)) pickEffort("");
+    close();
   };
 
   const clearModel = async () => {
@@ -263,32 +346,34 @@ export function Composer({ projects, project, onSelectProject }: Props) {
             </button>
           )}
           {local && (
-            <button
-              className={cn(chip, "[&_svg]:text-primary-foreground")}
-              type="button"
-              role="switch"
-              aria-checked={worktree}
+            <ToggleChip
+              label="Worktree"
+              on={worktree}
               title={
                 worktree
                   ? "On: the agent works in a separate worktree on its own orca/run-* branch, and your folder isn't touched."
                   : "Off: the agent works live in your folder on its current branch, and leaves the changes uncommitted for you."
               }
-              onClick={() => {
+              onToggle={() => {
                 setWorktree(!worktree);
                 writePref("orca-worktree", worktree ? "off" : "on");
               }}
-            >
-              <span
-                className={cn(
-                  "grid size-[15px] place-items-center rounded-[4px] border border-border-strong [&_svg]:size-[11px]!",
-                  worktree && "border-primary bg-primary",
-                )}
-                aria-hidden="true"
-              >
-                {worktree && <CheckIcon />}
-              </span>
-              <span className={chipText}>Worktree</span>
-            </button>
+            />
+          )}
+          {local && (
+            <ToggleChip
+              label="Team"
+              on={team}
+              title={
+                team
+                  ? "On: a Planner plans the run, then a Builder, Tester and Reviewer work on it, and failed checks go back to the Builder."
+                  : "Off: a single Builder agent does the whole task."
+              }
+              onToggle={() => {
+                setTeam(!team);
+                writePref("orca-team", team ? "off" : "on");
+              }}
+            />
           )}
           <button
             className="ml-auto grid size-[34px] flex-none place-items-center rounded-[10px] bg-primary p-0 text-primary-foreground disabled:bg-border-strong disabled:text-faint disabled:opacity-100 [&_svg]:size-4"
@@ -348,11 +433,49 @@ export function Composer({ projects, project, onSelectProject }: Props) {
             <MenuItem
               icon={<ModelIcon />}
               name="Claude Code"
-              sub="Your Claude login, when you're signed in"
-              checked={!chosen}
+              sub={
+                claude?.signedIn
+                  ? `Default model${claude.email ? ` · ${claude.email}` : ""}`
+                  : "Your Claude login, when you're signed in"
+              }
+              checked={!chosen && !claudeChoice}
               disabled={savingModel}
-              onClick={() => void clearModel()}
+              onClick={() => void pickClaude("")}
             />
+            {claudeModels
+              // The aliases (opus, sonnet...) cover the current models; older versions stay out of a short menu.
+              .filter((model) => model.id !== "default" && !model.id.startsWith("claude-"))
+              .map((model) => (
+                <MenuItem
+                  key={model.id}
+                  icon={<ModelIcon />}
+                  name={model.name}
+                  sub={model.description || model.id}
+                  checked={!chosen && claudeChoice?.id === model.id}
+                  disabled={savingModel}
+                  onClick={() => void pickClaude(model.id)}
+                />
+              ))}
+            {!chosen && efforts.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 px-2.5 pt-1 pb-2" role="radiogroup" aria-label="Effort">
+                <span className="mr-1 font-mono text-[10.5px] tracking-[0.12em] text-faint uppercase">Effort</span>
+                {["", ...efforts].map((level) => (
+                  <button
+                    key={level || "auto"}
+                    type="button"
+                    role="radio"
+                    aria-checked={effort === level}
+                    className={cn(
+                      "h-6 rounded-[7px] border px-2 text-xs text-muted-foreground hover:border-border-strong",
+                      effort === level && "border-primary bg-primary text-primary-foreground hover:border-primary",
+                    )}
+                    onClick={() => pickEffort(level)}
+                  >
+                    {level || "auto"}
+                  </button>
+                ))}
+              </div>
+            )}
             {models === null ? (
               <MenuNote>Loading models…</MenuNote>
             ) : listed.length === 0 ? (
@@ -393,7 +516,7 @@ export function Composer({ projects, project, onSelectProject }: Props) {
               ))
             )}
             <MenuNote quiet>
-              A picked model is called with your API key. Claude Code is used when none is picked.
+              Claude Code runs on your Claude plan. A model under a key is called with that API key.
             </MenuNote>
           </Menu>
         </Popover>

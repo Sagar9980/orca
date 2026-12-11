@@ -61,7 +61,7 @@ export function Comms({ state, messages, focusId, onClearFocus }: Props) {
                   {MESSAGE_KIND_LABEL[m.kind]}
                 </Badge>
               </div>
-              <p className="mt-[3px] text-[13px] wrap-anywhere text-muted-foreground">{m.text}</p>
+              <p className="mt-[3px] text-[13px] wrap-anywhere whitespace-pre-line text-muted-foreground">{m.text}</p>
             </div>
           </li>
         ))}

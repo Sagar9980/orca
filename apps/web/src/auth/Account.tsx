@@ -209,7 +209,7 @@ function ClaudeCodeSection({ bridge }: { bridge: DesktopBridge }) {
     try {
       setLogin(await bridge.claudeLogin());
     } catch (err) {
-      setLogin({ signedIn: false, installed: false, email: null, plan: null, detail: bridgeError(err) });
+      setLogin({ signedIn: false, installed: false, email: null, plan: null, detail: bridgeError(err), models: [] });
     } finally {
       setChecking(false);
     }

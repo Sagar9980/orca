@@ -9,6 +9,7 @@ agents, verifies the result, and only asks the human for decisions, credentials 
 Plans and decisions live in `contexts/`. Read them before starting work on agents or the orchestrator.
 
 - Agent engine plan (LangGraph, our own loops, orchestrator, phases): @contexts/plan.md
+- Many agents on one task (orchestrator, roster, fix loop): [contexts/orchestrator.md](contexts/orchestrator.md)
 
 ## Repo layout
 
@@ -17,16 +18,19 @@ pnpm monorepo, TypeScript everywhere.
 - `packages/shared`: run model, `RunEvent`s and the reducer that rebuilds a run from events. Build it before the apps
   use it (`pnpm build:shared`).
 - `packages/engine`: the agent engine (LangGraph worker loop + tools). Plain Node; run it on the test project with
-  `pnpm --filter @orca/engine fix` (`--model`, `--budget 0.25`, `--turns 30`); edits and ordinary commands run on their own,
+  `pnpm --filter @orca/engine fix` (`--model`, `--budget 0.25`, `--turns 30`; `--team` for a team run, with `--fake` for
+  the scripted model or `--runner claude-code` for the user's Claude Code login); edits and ordinary commands run on their own,
   installs, network, git history and `.env` reads ask y/n, and every command asks when the project holds a `.env`
   file a script could read (`src/policy.ts`; worktree runs never get `.env` copied in); it works on its own `orca/run-*` branch
   in a git worktree, or live in the project folder on its current branch when the idea box's Worktree box is unchecked
   (`openFolder` in `src/workspace.ts`; changes are then left uncommitted). A run first fetches the branch's remote and starts from its
   new commits; on its own branch the agent commits each step, and a finished run's branch is merged, pushed for a PR
-  or discarded from the run page (`src/review.ts`, `ReviewPanel` in the web app). Defaults to `claude-haiku-5-5` to keep testing cheap. Needs
+  or discarded from the run page (`src/review.ts`, `ReviewPanel` in the web app). `startRun({ team: true })` runs a
+  Planner, Builder, Tester and Reviewer with a fix loop (`src/orchestrator.ts`, roles in `src/roster.ts`). Defaults to `claude-haiku-5-5` to keep testing cheap. Needs
   `ANTHROPIC_API_KEY` in `packages/engine/.env`.
 - Evals: `pnpm --filter @orca/engine eval` runs the tasks in `packages/engine/evals/tasks` and reports pass rate, cost
-  and turns (`--repeat 3`, `--baseline evals/results/<run>` to compare, task names to run only those). Run it before
+  and turns (`--repeat 3`, `--baseline evals/results/<run>` to compare, task names to run only those; `--team` for
+  team runs, `--runner claude-code` on the user's Claude Code login, which reports tokens but no cost). Run it before
   and after changing a prompt, the loop or the model. Each task is graded by a check the agent can't edit; a new task
   needs a `solution/`, which the engine tests use to prove it can pass.
 - `apps/web`: React + Vite UI, styled with Tailwind v4 and shadcn/ui conventions. Colors are tokens in

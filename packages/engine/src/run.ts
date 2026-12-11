@@ -13,17 +13,42 @@ import {
 } from "@orca/shared";
 import fs from "node:fs";
 import path from "node:path";
-import { runClaudeCode, type ClaudeCodeEvent } from "./claudeCode.js";
+import { runClaudeCode, type ClaudeCodeEvent, type Effort } from "./claudeCode.js";
 import { DEFAULT_MODEL } from "./models.js";
+import { runTeam, type AgentResult, type CheckResult, type Phase, type PlanQuestion } from "./orchestrator.js";
+import { decide } from "./policy.js";
+import { ROSTER, type Role } from "./roster.js";
+import { runShell } from "./tools.js";
 import { buildWorker, type ApprovalAnswer, type ApprovalRequest, type WorkerEvent } from "./worker.js";
-import { closeWorkspace, openFolder, openWorkspace } from "./workspace.js";
+import { closeWorkspace, openFolder, openWorkspace, type Workspace } from "./workspace.js";
 
-// One run of one worker, reported as the same RunEvents the UI already draws. Until the orchestrator exists
-// (Phase E) a run is a single Builder agent with one worker. The worker pauses before every model call, so
-// Pause takes effect between turns and the run continues from its checkpoint.
+// A run, reported as the same RunEvents the UI already draws. Each agent's work goes through `runAgent`. A plain run
+// is a single Builder; a team run (`team: true`) is a Planner, Builder, Tester and Reviewer driven by the orchestrator
+// (orchestrator.ts, contexts/orchestrator.md). Workers pause before every model call, so Pause takes effect between
+// turns and the run continues from its checkpoint.
 
-const AGENT = "builder";
-const WORKER = "builder.worker";
+/** A main agent, the one worker sub-agent that does its work, and the role it plays. */
+interface AgentSlot {
+  id: string;
+  worker: string;
+  role: Role;
+}
+
+const slot = (role: Role): AgentSlot => ({ id: role.id, worker: `${role.id}.worker`, role });
+const BUILDER = slot(ROSTER.builder);
+
+/** Below this an agent can't finish a single turn, so it isn't started. */
+const MIN_AGENT_USD = 0.002;
+
+/** The plan steps a team run shows, by phase. */
+const PHASE_LABELS: Record<Phase, string> = {
+  plan: "Plan the work",
+  builder: "Build",
+  tester: "Test",
+  reviewer: "Review",
+  verify: "Verify",
+  report: "Report",
+};
 
 export interface StartRunOptions {
   runId: string;
@@ -41,11 +66,19 @@ export interface StartRunOptions {
    * Orca's own worker graph on an API key. Defaults to "loop".
    */
   runner?: "loop" | "claude-code";
+  /** Claude Code only: which of its models to run, and how hard it thinks. Its own defaults when left out. */
+  claudeModel?: string;
+  effort?: Effort;
   /**
    * true (the default): work in a git worktree on a new orca/run-* branch and commit there. false: work live in the
    * project folder on its current branch and leave the changes uncommitted for the user to review.
    */
   worktree?: boolean;
+  /**
+   * true: a Planner plans the task, then a Builder, Tester and Reviewer work on it in turn, and failed checks go back
+   * to the Builder. false (the default): one Builder does the whole task.
+   */
+  team?: boolean;
   /** The user's key for `model`'s provider. Never put in events, prompts or logs. */
   apiKey?: string;
   /** Pass `fakeClient()` to try runs without spending anything. */
@@ -75,7 +108,10 @@ export function startRun(options: StartRunOptions): RunHandle {
     maxUsd,
     maxTurns = 30,
     runner = "loop",
+    claudeModel,
+    effort,
     worktree = true,
+    team = false,
     apiKey,
     client,
     onEvent,
@@ -87,29 +123,31 @@ export function startRun(options: StartRunOptions): RunHandle {
   /** Ends a Claude Code worker mid-turn; Orca's own loop checks `stopped` between turns instead. */
   const stopSignal = new AbortController();
   let wake: (() => void) | null = null;
-  /** Open approval requests: request id -> the call's answer. */
-  const waiting = new Map<string, (approved: boolean) => void>();
+  /** Open human requests: request id -> its answer; null when the run stopped first. */
+  const waiting = new Map<string, (response: string | null) => void>();
+  /** Open request id -> whose team it belongs to and who gets the answer. */
+  const askedBy = new Map<string, { agent: AgentSlot; to: ParticipantId }>();
 
   function emit<T extends RunEvent["type"]>(type: T, payload: Payload<T>) {
     const event = { type, runId, seq: ++seq, at: new Date().toISOString(), ...payload } as unknown as RunEvent;
     log.push(event);
     onEvent(event);
   }
-  const message = (from: ParticipantId, to: ParticipantId, kind: MessageKind, text: string) =>
+  const message = (agent: AgentSlot, from: ParticipantId, to: ParticipantId, kind: MessageKind, text: string) =>
     emit("message.sent", {
-      message: { id: `m${seq + 1}`, runId, agentId: AGENT, from, to, kind, text, at: new Date().toISOString() },
+      message: { id: `m${seq + 1}`, runId, agentId: agent.id, from, to, kind, text, at: new Date().toISOString() },
     });
-  const status = (agent: AgentStatus, sub: Partial<Pick<SubAgent, "state" | "activity" | "waitingOn">>) => {
+  const status = (
+    agent: AgentSlot,
+    agentStatus: AgentStatus,
+    sub: Partial<Pick<SubAgent, "state" | "activity" | "waitingOn">>,
+  ) => {
     emit("agent.updated", {
-      agentId: AGENT,
-      patch: { status: agent, ...(sub.activity ? { summary: sub.activity } : {}) },
+      agentId: agent.id,
+      patch: { status: agentStatus, ...(sub.activity ? { summary: sub.activity } : {}) },
     });
-    emit("subagent.updated", { subAgentId: WORKER, patch: sub });
+    emit("subagent.updated", { subAgentId: agent.worker, patch: sub });
   };
-  const plan = (work: PlanStep["status"], report: PlanStep["status"]): PlanStep[] => [
-    { id: "work", label: "Work on a branch", status: work },
-    { id: "report", label: "Report", status: report },
-  ];
   const nudge = () => {
     wake?.();
     wake = null;
@@ -118,123 +156,78 @@ export function startRun(options: StartRunOptions): RunHandle {
     while (paused && !stopped) await new Promise<void>((resolve) => (wake = resolve));
   };
 
-  async function askHuman(request: ApprovalRequest): Promise<ApprovalAnswer> {
-    const answers: ApprovalAnswer = {};
-    const asked = request.calls.map(
-      (call) =>
-        new Promise<void>((resolve) => {
-          waiting.set(call.id, (approved) => {
-            answers[call.id] = approved;
-            resolve();
-          });
-          const prompt = `${askText(call.name, call.input)} (${call.reason})`;
-          message(WORKER, HUMAN, "question", prompt);
-          emit("human.requested", {
-            request: {
-              id: call.id,
-              runId,
-              agentId: AGENT,
-              from: WORKER,
-              type: "approval",
-              prompt,
-              status: "open",
-              at: now(),
-            },
-          });
-        }),
-    );
-    status("needs_human", { state: "needs_human", waitingOn: HUMAN, activity: "Waiting on you" });
+  /** Shows a human request and resolves with the answer, or null when the run stops first. */
+  function request(agent: AgentSlot, to: ParticipantId, id: string, show: () => void): Promise<string | null> {
+    return new Promise((resolve) => {
+      waiting.set(id, resolve);
+      askedBy.set(id, { agent, to });
+      show();
+    });
+  }
+
+  /** Waits on the human with the run marked as such; `asWorker` also marks the agent's worker as waiting. */
+  async function waitOnHuman<T>(agent: AgentSlot, asWorker: boolean, answers: Promise<T>): Promise<T> {
+    if (asWorker) status(agent, "needs_human", { state: "needs_human", waitingOn: HUMAN, activity: "Waiting on you" });
     if (!paused) emit("run.updated", { patch: { status: "needs_human" } });
-    await Promise.all(asked);
+    const result = await answers;
     if (!paused) emit("run.updated", { patch: { status: "running" } });
-    status("working", { state: "working", waitingOn: null, activity: "Continuing" });
-    return answers;
+    if (asWorker) status(agent, "working", { state: "working", waitingOn: null, activity: "Continuing" });
+    return result;
   }
 
-  let tokens = 0;
-  let turnText = "";
-  let lastText = "";
-  function onWorkerEvent(event: WorkerEvent) {
-    switch (event.kind) {
-      case "text":
-        turnText += event.text;
-        break;
-      case "turn":
-        if (turnText.trim()) {
-          lastText = turnText.trim();
-          message(WORKER, ORCHESTRATOR, "reply", lastText);
-        }
-        turnText = "";
-        tokens += event.usage.input + event.usage.cacheRead + event.usage.cacheWrite + event.usage.output;
-        emit("run.spend", { spentUsd: event.spentUsd });
-        emit("subagent.updated", { subAgentId: WORKER, patch: { tokens } });
-        break;
-      case "gate":
-        if (event.verdict === "allow")
-          status("working", { state: "working", activity: doingText(event.name, event.input) });
-        else message(WORKER, ORCHESTRATOR, "issue", `Not run: ${doingText(event.name, event.input)}. ${event.reason}`);
-        break;
-      case "limit":
-      case "stopped":
-        message(WORKER, ORCHESTRATOR, "issue", event.detail);
-        break;
-    }
-  }
-
-  function onClaudeCodeEvent(root: string, event: ClaudeCodeEvent) {
-    switch (event.kind) {
-      case "started":
-        status("working", { state: "working", activity: `Claude Code (${event.model}) is reading the code` });
-        break;
-      case "text":
-        lastText = event.text;
-        message(WORKER, ORCHESTRATOR, "reply", event.text);
-        break;
-      case "tool":
-        if (event.verdict === "allow")
-          status("working", { state: "working", activity: doingText(event.name, event.input, root) });
-        else
-          message(
-            WORKER,
-            ORCHESTRATOR,
-            "issue",
-            `Not run: ${doingText(event.name, event.input, root)}. ${event.reason}`,
-          );
-        break;
-      case "tokens":
-        emit("subagent.updated", { subAgentId: WORKER, patch: { tokens: event.tokens } });
-        break;
-    }
-  }
-
-  async function run() {
-    emit("run.started", {
-      run: {
-        id: runId,
-        title,
-        status: "running",
-        plan: plan("active", "pending"),
-        budget: { limitUsd: maxUsd, spentUsd: 0 },
-        startedAt: now(),
-      },
+  /** Approval cards for tool calls. From a worker, or from Orca itself (`asWorker` false) for a check it runs. */
+  async function askHuman(agent: AgentSlot, ask: ApprovalRequest, asWorker = true): Promise<ApprovalAnswer> {
+    const from = asWorker ? agent.worker : ORCHESTRATOR;
+    const asked = ask.calls.map(async (call) => {
+      const prompt = `${askText(call.name, call.input)} (${call.reason})`;
+      const response = await request(agent, from, call.id, () => {
+        message(agent, from, HUMAN, "question", prompt);
+        emit("human.requested", {
+          request: { id: call.id, runId, agentId: agent.id, from, type: "approval", prompt, status: "open", at: now() },
+        });
+      });
+      return [call.id, response === "Approved"] as const;
     });
-    let ws: Awaited<ReturnType<typeof openWorkspace>>;
-    try {
-      ws = worktree ? await openWorkspace(project, runId, branch) : await openFolder(project, branch);
-    } catch (err) {
-      emit("run.finished", { status: "failed", summary: errorText(err) });
-      return;
-    }
-    emit("run.updated", {
-      patch: { detail: `on ${ws.branch}`, workBranch: ws.branch, inPlace: ws.inPlace },
+    return Object.fromEntries(await waitOnHuman(agent, asWorker, Promise.all(asked)));
+  }
+
+  /** The plan's questions, as decision cards from Orca. A stopped run takes the recommended answer. */
+  async function askDecisions(agent: AgentSlot, questions: PlanQuestion[]): Promise<string[]> {
+    const asked = questions.map((q, i) => {
+      const id = `${runId}-q${i + 1}`;
+      return request(agent, ORCHESTRATOR, id, () => {
+        message(agent, ORCHESTRATOR, HUMAN, "question", q.prompt);
+        emit("human.requested", {
+          request: {
+            id,
+            runId,
+            agentId: agent.id,
+            from: ORCHESTRATOR,
+            type: "decision",
+            prompt: q.prompt,
+            ...(q.options?.length ? { options: q.options } : {}),
+            ...(q.recommended ? { recommended: q.recommended } : {}),
+            status: "open",
+            at: now(),
+          },
+        });
+      }).then((answer) => answer ?? q.recommended ?? "");
     });
+    return waitOnHuman(agent, false, Promise.all(asked));
+  }
+
+  /** What the whole run has spent so far, across its agents. */
+  let spentUsd = 0;
+
+  /** Adds an agent's card and its worker to the run. */
+  function spawnAgent(agent: AgentSlot, mission: string) {
     emit("agent.spawned", {
-      agent: { id: AGENT, runId, name: "Builder", mission: title, status: "working", summary: "Reading the code" },
+      agent: { id: agent.id, runId, name: agent.role.name, mission, status: "working", summary: "Reading the code" },
     });
     emit("subagent.spawned", {
       subAgent: {
-        id: WORKER,
-        agentId: AGENT,
+        id: agent.worker,
+        agentId: agent.id,
         name: "Worker",
         role: runner === "claude-code" ? "Claude Code" : model,
         state: "working",
@@ -243,9 +236,274 @@ export function startRun(options: StartRunOptions): RunHandle {
         tokens: 0,
       },
     });
-    if (ws.synced) message(ORCHESTRATOR, HUMAN, "reply", ws.synced);
+  }
+
+  /** Marks an agent's card done, or as an issue, with what it reported. */
+  function finishAgent(agent: AgentSlot, ok: boolean, summary: string) {
+    emit("subagent.updated", {
+      subAgentId: agent.worker,
+      patch: { state: ok ? "done" : "issue", activity: ok ? "Reported to Orca" : "Stopped", waitingOn: null },
+    });
+    emit("agent.updated", { agentId: agent.id, patch: { status: ok ? "done" : "issue", summary } });
+  }
+
+  /** Runs one agent's worker on `task` in the workspace until it finishes, hits a limit or the run stops. */
+  async function runAgent(
+    agent: AgentSlot,
+    ws: Workspace,
+    task: string,
+    limits: { maxUsd: number; maxTurns: number },
+  ): Promise<AgentResult> {
+    const worker = agent.worker;
+    const spentBefore = spentUsd;
+    let tokens = 0;
+    let turnText = "";
+    let lastText = "";
+
+    function onWorkerEvent(event: WorkerEvent) {
+      switch (event.kind) {
+        case "text":
+          turnText += event.text;
+          break;
+        case "turn":
+          if (turnText.trim()) {
+            lastText = turnText.trim();
+            message(agent, worker, ORCHESTRATOR, "reply", lastText);
+          }
+          turnText = "";
+          tokens += event.usage.input + event.usage.cacheRead + event.usage.cacheWrite + event.usage.output;
+          spentUsd = spentBefore + event.spentUsd;
+          emit("run.spend", { spentUsd });
+          emit("subagent.updated", { subAgentId: worker, patch: { tokens } });
+          break;
+        case "gate":
+          if (event.verdict === "allow")
+            status(agent, "working", { state: "working", activity: doingText(event.name, event.input) });
+          else
+            message(
+              agent,
+              worker,
+              ORCHESTRATOR,
+              "issue",
+              `Not run: ${doingText(event.name, event.input)}. ${event.reason}`,
+            );
+          break;
+        case "limit":
+        case "stopped":
+          message(agent, worker, ORCHESTRATOR, "issue", event.detail);
+          break;
+      }
+    }
+
+    function onClaudeCodeEvent(root: string, event: ClaudeCodeEvent) {
+      switch (event.kind) {
+        case "started":
+          status(agent, "working", { state: "working", activity: `Claude Code (${event.model}) is reading the code` });
+          break;
+        case "text":
+          lastText = event.text;
+          message(agent, worker, ORCHESTRATOR, "reply", event.text);
+          break;
+        case "tool":
+          if (event.verdict === "allow")
+            status(agent, "working", { state: "working", activity: doingText(event.name, event.input, root) });
+          else
+            message(
+              agent,
+              worker,
+              ORCHESTRATOR,
+              "issue",
+              `Not run: ${doingText(event.name, event.input, root)}. ${event.reason}`,
+            );
+          break;
+        case "tokens":
+          emit("subagent.updated", { subAgentId: worker, patch: { tokens: event.tokens } });
+          break;
+      }
+    }
+
+    message(agent, ORCHESTRATOR, worker, "prompt", task);
+    try {
+      if (runner === "claude-code") {
+        const result = await runClaudeCode({
+          root: ws.root,
+          task,
+          maxTurns: limits.maxTurns,
+          commits: !ws.inPlace,
+          ask: async (call) => (await askHuman(agent, { calls: [call] }))[call.id] === true,
+          waitWhilePaused,
+          signal: stopSignal.signal,
+          policy: agent.role.policy,
+          instructions: agent.role.prompt,
+          ...(claudeModel ? { model: claudeModel } : {}),
+          ...(effort ? { effort } : {}),
+          // Claude Code reports real paths (/private/var on macOS), so compare against the real worktree path.
+          onEvent: (event) => onClaudeCodeEvent(fs.realpathSync(ws.root), event),
+        });
+        const ok = !stopped && result.ok;
+        return { ok, summary: stopped ? "Stopped." : ok ? result.text : `Stopped: ${result.text}` };
+      }
+
+      const graph = buildWorker({
+        root: ws.root,
+        commits: !ws.inPlace,
+        model,
+        maxTurns: limits.maxTurns,
+        maxUsd: limits.maxUsd,
+        apiKey,
+        policy: agent.role.policy,
+        instructions: agent.role.prompt,
+        ...(client ? { client } : {}),
+      });
+      const thread = { configurable: { thread_id: `${runId}/${agent.id}` } };
+      let input: Parameters<typeof graph.stream>[0] = { messages: [{ role: "user", content: task }] };
+      while (!stopped) {
+        const stream = await graph.stream(input, {
+          ...thread,
+          streamMode: "custom",
+          interruptBefore: ["model"],
+          recursionLimit: limits.maxTurns * 3 + 5,
+        });
+        for await (const event of stream) onWorkerEvent(event as WorkerEvent);
+
+        const snapshot = await graph.getState(thread);
+        const pending = snapshot.tasks.flatMap((t) => t.interrupts);
+        if (pending.length) input = new Command({ resume: await askHuman(agent, pending[0].value as ApprovalRequest) });
+        else if (snapshot.next.includes("model")) {
+          await waitWhilePaused();
+          input = null;
+        } else break;
+      }
+      const { stopReason, limit } = (await graph.getState(thread)).values;
+      const ok = !stopped && !limit && stopReason === "end_turn";
+      const why = stopped ? "Stopped." : limit ? `Stopped at the ${limit} limit.` : ok ? "" : `Stopped: ${stopReason}.`;
+      return { ok, summary: ok ? lastText : why };
+    } catch (err) {
+      const summary = errorText(err);
+      message(agent, worker, ORCHESTRATOR, "issue", summary);
+      return { ok: false, summary };
+    }
+  }
+
+  /** The orchestrator runs the team; the Planner's card is already up. */
+  async function runTeamOf(ws: Workspace, task: string, planner: AgentSlot): Promise<AgentResult> {
+    const spawned = new Set([planner.id]);
+    /** Agents that have run once, so a fix round can say it is going again. */
+    const ran = new Set<string>();
+    let steps: PlanStep[] = (Object.keys(PHASE_LABELS) as Phase[]).map((id) => ({
+      id,
+      label: PHASE_LABELS[id],
+      status: id === "plan" ? "active" : "pending",
+    }));
+    let checkCount = 0;
+
+    return runTeam(
+      {
+        async runAgent(role, mission, brief) {
+          const agent = slot(ROSTER[role]);
+          await waitWhilePaused();
+          if (stopped) return { ok: false, summary: "Stopped." };
+          // Each agent gets what's left of the run's budget, capped by its role's share, so one can't use it all.
+          const cap = Math.min(maxUsd - spentUsd, maxUsd * agent.role.budgetShare);
+          if (runner !== "claude-code" && cap < MIN_AGENT_USD)
+            return {
+              ok: false,
+              skipped: true,
+              summary: `The budget ran out before the ${agent.role.name} could start: spent $${spentUsd.toFixed(4)} of $${maxUsd}.`,
+            };
+          if (!spawned.has(agent.id)) {
+            spawned.add(agent.id);
+            spawnAgent(agent, mission);
+          } else if (ran.has(agent.id))
+            status(agent, "working", { state: "working", waitingOn: null, activity: "Working on it again" });
+          ran.add(agent.id);
+          const result = await runAgent(agent, ws, brief, {
+            maxUsd: cap,
+            maxTurns: Math.min(agent.role.maxTurns, maxTurns),
+          });
+          // The Planner's reply is the plan's JSON; its card gets the plan's summary once the plan is read.
+          finishAgent(agent, result.ok, role === "planner" && result.ok ? "Wrote the plan." : result.summary);
+          return result;
+        },
+        ask: (questions) => askDecisions(planner, questions),
+        async check(criteria) {
+          const results: CheckResult[] = [];
+          for (const criterion of criteria) {
+            if (stopped) break;
+            const command = criterion.command!;
+            let decision = decide(ws.root, "run_command", { command });
+            if (decision.verdict === "ask") {
+              const id = `${runId}-check${++checkCount}`;
+              const call = { id, name: "run_command", input: { command }, reason: decision.reason };
+              const approved = (await askHuman(BUILDER, { calls: [call] }, false))[id];
+              decision = approved
+                ? { verdict: "allow", reason: "" }
+                : { verdict: "deny", reason: "Denied by the human." };
+            }
+            const ran =
+              decision.verdict === "allow"
+                ? await runShell(ws.root, command)
+                : { ok: false, text: `Not run: ${decision.reason}` };
+            results.push({ criterion, ok: ran.ok, output: ran.text });
+            message(
+              BUILDER,
+              ORCHESTRATOR,
+              HUMAN,
+              ran.ok ? "reply" : "issue",
+              `${ran.ok ? "Passed" : "Failed"}: ${criterion.text} (\`${command}\`)`,
+            );
+          }
+          return results;
+        },
+        planned(phases, summary) {
+          if (summary) emit("agent.updated", { agentId: planner.id, patch: { summary } });
+          steps = phases.map((id) => steps.find((s) => s.id === id)!);
+          emit("run.plan_updated", { plan: steps });
+        },
+        progress(phase, state) {
+          steps = steps.map((s) => (s.id === phase ? { ...s, status: state } : s));
+          emit("run.plan_updated", { plan: steps });
+        },
+        stopped: () => stopped,
+      },
+      { task, baseCommit: ws.base },
+    );
+  }
+
+  async function run() {
+    emit("run.started", {
+      run: {
+        id: runId,
+        title,
+        status: "running",
+        plan: team
+          ? [
+              { id: "plan", label: PHASE_LABELS.plan, status: "active" },
+              { id: "report", label: PHASE_LABELS.report, status: "pending" },
+            ]
+          : [
+              { id: "work", label: "Work on a branch", status: "active" },
+              { id: "report", label: "Report", status: "pending" },
+            ],
+        budget: { limitUsd: maxUsd, spentUsd: 0 },
+        startedAt: now(),
+      },
+    });
+    let ws: Workspace;
+    try {
+      ws = worktree ? await openWorkspace(project, runId, branch) : await openFolder(project, branch);
+    } catch (err) {
+      emit("run.finished", { status: "failed", summary: errorText(err) });
+      return;
+    }
+    emit("run.updated", { patch: { detail: `on ${ws.branch}`, workBranch: ws.branch, inPlace: ws.inPlace } });
+    // The first agent's card is up before Orca says anything, since every message belongs to an agent's team.
+    const first = team ? slot(ROSTER.planner) : BUILDER;
+    spawnAgent(first, team ? "Plan the work" : title);
+    if (ws.synced) message(first, ORCHESTRATOR, HUMAN, "reply", ws.synced);
     if (ws.dirty && !ws.inPlace) {
       message(
+        first,
         ORCHESTRATOR,
         HUMAN,
         "issue",
@@ -257,90 +515,40 @@ export function startRun(options: StartRunOptions): RunHandle {
     const task = ws.copied.length
       ? `${title}\n\nAlready in place from the project (not in git): ${ws.copied.join(", ")}.`
       : title;
-    message(ORCHESTRATOR, WORKER, "prompt", task);
 
-    let summary = "";
-    let ok = false;
+    let ok: boolean;
+    let said: string;
     try {
-      if (runner === "claude-code") {
-        const result = await runClaudeCode({
-          root: ws.root,
-          task,
-          maxTurns,
-          commits: !ws.inPlace,
-          ask: async (call) => (await askHuman({ calls: [call] }))[call.id] === true,
-          waitWhilePaused,
-          signal: stopSignal.signal,
-          // Claude Code reports real paths (/private/var on macOS), so compare against the real worktree path.
-          onEvent: (event) => onClaudeCodeEvent(fs.realpathSync(ws.root), event),
-        });
-        ok = !stopped && result.ok;
-        summary = stopped ? "Stopped." : ok ? result.text : `Stopped: ${result.text}`;
-      } else {
-        const worker = buildWorker({
-          root: ws.root,
-          commits: !ws.inPlace,
-          model,
-          maxTurns,
-          maxUsd,
-          apiKey,
-          ...(client ? { client } : {}),
-        });
-        const thread = { configurable: { thread_id: runId } };
-        let input: Parameters<typeof worker.stream>[0] = { messages: [{ role: "user", content: task }] };
-        while (!stopped) {
-          const stream = await worker.stream(input, {
-            ...thread,
-            streamMode: "custom",
-            interruptBefore: ["model"],
-            recursionLimit: maxTurns * 3 + 5,
-          });
-          for await (const event of stream) onWorkerEvent(event as WorkerEvent);
-
-          const snapshot = await worker.getState(thread);
-          const pending = snapshot.tasks.flatMap((t) => t.interrupts);
-          if (pending.length) input = new Command({ resume: await askHuman(pending[0].value as ApprovalRequest) });
-          else if (snapshot.next.includes("model")) {
-            await waitWhilePaused();
-            input = null;
-          } else break;
-        }
-        const { stopReason, limit } = (await worker.getState(thread)).values;
-        ok = !stopped && !limit && stopReason === "end_turn";
-        const why = stopped
-          ? "Stopped."
-          : limit
-            ? `Stopped at the ${limit} limit.`
-            : ok
-              ? ""
-              : `Stopped: ${stopReason}.`;
-        summary = ok ? lastText : why;
-      }
+      ({ ok, summary: said } = team
+        ? await runTeamOf(ws, task, first)
+        : await runAgent(BUILDER, ws, task, { maxUsd, maxTurns }));
     } catch (err) {
-      summary = errorText(err);
-      message(WORKER, ORCHESTRATOR, "issue", summary);
-    } finally {
-      // Even a failed or stopped run keeps its changes on the branch.
-      // Anything the agent didn't commit itself goes in one last commit named after the task.
-      const firstLine = title.split("\n")[0]!.slice(0, 72);
-      const kept = ws.inPlace
-        ? "Changes are uncommitted in your folder."
-        : await closeWorkspace(ws, firstLine).then(
-            ({ committed }) => {
-              if (committed) return "";
-              emit("run.updated", { patch: { workBranch: null } });
-              return "No changes.";
-            },
-            (err) => `Couldn't save the branch: ${errorText(err)}`,
-          );
-      summary = `${summary} ${kept}`.trim();
+      ok = false;
+      said = errorText(err);
     }
-    emit("subagent.updated", {
-      subAgentId: WORKER,
-      patch: { state: ok ? "done" : "issue", activity: ok ? "Reported to Orca" : "Stopped", waitingOn: null },
-    });
-    emit("agent.updated", { agentId: AGENT, patch: { status: ok ? "done" : "issue", summary } });
-    emit("run.plan_updated", { plan: plan("done", "done") });
+    // Even a failed or stopped run keeps its changes on the branch.
+    // Anything the agents didn't commit themselves goes in one last commit named after the task.
+    const firstLine = title.split("\n")[0]!.slice(0, 72);
+    const kept = ws.inPlace
+      ? "Changes are uncommitted in your folder."
+      : await closeWorkspace(ws, firstLine).then(
+          ({ committed }) => {
+            if (committed) return "";
+            emit("run.updated", { patch: { workBranch: null } });
+            return "No changes.";
+          },
+          (err) => `Couldn't save the branch: ${errorText(err)}`,
+        );
+    const summary = `${said} ${kept}`.trim();
+    if (!team) {
+      finishAgent(BUILDER, ok, summary);
+      emit("run.plan_updated", {
+        plan: [
+          { id: "work", label: "Work on a branch", status: "done" },
+          { id: "report", label: "Report", status: "done" },
+        ],
+      });
+    }
     emit("run.finished", { status: ok ? "done" : "failed", summary });
   }
 
@@ -354,8 +562,9 @@ export function startRun(options: StartRunOptions): RunHandle {
     stop() {
       stopped = true;
       stopSignal.abort();
-      for (const [, answer] of waiting) answer(false);
+      for (const [, answer] of waiting) answer(null);
       waiting.clear();
+      askedBy.clear();
       nudge();
     },
     send(command) {
@@ -375,9 +584,11 @@ export function startRun(options: StartRunOptions): RunHandle {
           const answer = waiting.get(command.requestId);
           if (!answer) return;
           waiting.delete(command.requestId);
+          const asked = askedBy.get(command.requestId) ?? { agent: BUILDER, to: BUILDER.worker };
+          askedBy.delete(command.requestId);
           emit("human.responded", { requestId: command.requestId, response: command.response });
-          message(HUMAN, WORKER, "reply", command.response);
-          answer(command.response === "Approved");
+          message(asked.agent, HUMAN, asked.to, "reply", command.response);
+          answer(command.response);
           break;
         }
       }

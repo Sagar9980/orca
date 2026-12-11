@@ -20,6 +20,8 @@ export interface RunSummary {
   budgetUsd: number;
   /** Runs in a git worktree on its own branch; false when it works live in the project folder. */
   worktree: boolean;
+  /** A team of agents (Planner, Builder, Tester, Reviewer) works on it; false for a single Builder. */
+  team: boolean;
   /** ISO 8601 timestamp. */
   createdAt: string;
 }
@@ -66,6 +68,8 @@ export interface CreateRunInput {
   budgetUsd: number;
   /** Work in a git worktree on its own branch (true), or live in the project folder on its current branch. */
   worktree: boolean;
+  /** A team of agents works on it (true), or a single Builder. */
+  team: boolean;
 }
 
 /** What the desktop app reports about a folder the user picked. */

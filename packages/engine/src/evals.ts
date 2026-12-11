@@ -5,8 +5,10 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { Command } from "@langchain/langgraph";
+import { replay, type RunEvent } from "@orca/shared";
 import { GrokApiError } from "./grok.js";
 import type { Usage } from "./models.js";
+import { startRun } from "./run.js";
 import { runShell } from "./tools.js";
 import { buildWorker, type ApprovalAnswer, type ApprovalRequest, type WorkerEvent } from "./worker.js";
 import { fixtureRepo } from "./workspace.js";
@@ -17,6 +19,8 @@ import { fixtureRepo } from "./workspace.js";
 //   project/   what the agent works on, copied to a throwaway git repo
 //   check/     optional hidden files, such as extra tests, copied over the result before the check runs
 //   solution/  a reference fix, used only by the engine's tests to prove the task can pass
+// A task runs on Orca's own worker (`runTask`), or as a whole run through `startRun` (`runTaskAsRun`): a team, or the
+// user's Claude Code, the way the desktop app runs them.
 
 const exec = promisify(execFile);
 
@@ -43,7 +47,10 @@ export interface EvalResult {
   stop: string;
   turns: number;
   costUsd: number;
-  usage: Usage;
+  /** Input, cache and output tokens, across every agent. The only measure of size for Claude Code, which has no cost. */
+  tokens: number;
+  /** Token counts by kind; only Orca's own single worker reports them. */
+  usage?: Usage;
   /** Calls the gate asked about, which the eval approved in place of a human. */
   approvals: number;
   seconds: number;
@@ -63,6 +70,14 @@ export interface EvalOptions {
   onEvent?: (event: WorkerEvent) => void;
   /** Leave the task's folder in place for a look afterwards; it is deleted otherwise. */
   keep?: boolean;
+}
+
+export interface RunEvalOptions extends Omit<EvalOptions, "onEvent"> {
+  /** A Planner, Builder, Tester and Reviewer instead of a single Builder. */
+  team: boolean;
+  runner: "loop" | "claude-code";
+  /** Every run event, for the run's log. */
+  onEvent?: (event: RunEvent) => void;
 }
 
 /** Reads every task in `dir`, or only the ones named. */
@@ -150,11 +165,72 @@ export async function runTask(task: EvalTask, attempt: number, options: EvalOpti
     stop: error ? "error" : (state.limit ?? state.stopReason ?? "none"),
     turns: state.turns ?? 0,
     costUsd: state.spentUsd ?? 0,
+    tokens: state.usage ? state.usage.input + state.usage.output + state.usage.cacheRead + state.usage.cacheWrite : 0,
     usage: state.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     approvals,
     seconds: Math.round((Date.now() - started) / 100) / 10,
     checkOutput: output.slice(-2000),
     ...(error ? { error } : {}),
+    ...(keep ? { dir: repo } : {}),
+  };
+}
+
+/**
+ * Runs one task as a whole Orca run, working directly in the task's throwaway repo. Like `runTask` there is no human:
+ * calls the gate asks about are approved, and the plan's questions take the recommended answer.
+ */
+export async function runTaskAsRun(task: EvalTask, attempt: number, options: RunEvalOptions): Promise<EvalResult> {
+  const { model, maxUsd, maxTurns, client, onEvent, keep, team, runner } = options;
+  const started = Date.now();
+  const repo = await taskRepo(task);
+  const { stdout: base } = await exec("git", ["rev-parse", "HEAD"], { cwd: repo });
+  const events: RunEvent[] = [];
+  let approvals = 0;
+  const handle = startRun({
+    runId: `eval-${task.name}-${attempt}`,
+    title: task.prompt,
+    project: repo,
+    model,
+    maxUsd,
+    maxTurns,
+    worktree: false,
+    team,
+    runner,
+    ...(client ? { client } : {}),
+    onEvent(event) {
+      events.push(event);
+      onEvent?.(event);
+      if (event.type !== "human.requested") return;
+      const { id, type, recommended, options: choices } = event.request;
+      if (type === "approval") approvals++;
+      const response = type === "decision" ? (recommended ?? choices?.[0] ?? "") : "Approved";
+      // Answered after the event is handled, the way a person's click arrives.
+      setTimeout(() => handle.send({ type: "human.respond", runId: event.runId, requestId: id, response }), 0);
+    },
+  });
+  await handle.done;
+
+  const { passed, output } = await exec("git", ["reset", "--quiet", "--soft", base.trim()], { cwd: repo })
+    .then(() => grade(task, repo))
+    .catch((err: Error) => ({ passed: false, output: `Couldn't grade: ${err.message}` }));
+  if (!keep) await fs.rm(repo, { recursive: true, force: true });
+
+  const state = replay(events)!;
+  const done = state.run.status === "done";
+  // Orca's loop reports spend once per turn; Claude Code reports none, so its turns are counted by its replies.
+  const spends = events.filter((e) => e.type === "run.spend").length;
+  const replies = state.messages.filter((m) => m.kind === "reply" && m.from.endsWith(".worker")).length;
+  return {
+    task: task.name,
+    attempt,
+    passed,
+    stop: done ? "done" : (state.run.summary ?? "failed").split("\n")[0]!.slice(0, 120),
+    turns: spends || replies,
+    costUsd: state.run.budget.spentUsd,
+    tokens: Object.values(state.subAgents).reduce((sum, s) => sum + s.tokens, 0),
+    approvals,
+    seconds: Math.round((Date.now() - started) / 100) / 10,
+    checkOutput: output.slice(-2000),
     ...(keep ? { dir: repo } : {}),
   };
 }
@@ -166,6 +242,7 @@ export interface EvalSummary {
   totalUsd: number;
   meanUsd: number;
   meanTurns: number;
+  meanTokens: number;
   /** What a finished task costs: everything spent, failures included, divided by the tasks that passed. */
   usdPerPass: number | null;
 }
@@ -175,6 +252,7 @@ export function summarize(results: EvalResult[]): EvalSummary {
   const passed = results.filter((r) => r.passed).length;
   const totalUsd = results.reduce((sum, r) => sum + r.costUsd, 0);
   const turns = results.reduce((sum, r) => sum + r.turns, 0);
+  const tokens = results.reduce((sum, r) => sum + (r.tokens ?? 0), 0);
   return {
     runs,
     passed,
@@ -182,6 +260,7 @@ export function summarize(results: EvalResult[]): EvalSummary {
     totalUsd,
     meanUsd: runs ? totalUsd / runs : 0,
     meanTurns: runs ? turns / runs : 0,
+    meanTokens: runs ? tokens / runs : 0,
     usdPerPass: passed ? totalUsd / passed : null,
   };
 }

@@ -59,7 +59,7 @@ export function AgentRail({ state, selectedId, onSelect }: Props) {
                 {requests.length} {requests.length === 1 ? "step needs" : "steps need"} you
               </strong>
               <span className="text-xs text-muted-foreground">
-                {state.agents[first.agentId]?.name}: {first.type === "decision" ? "a decision" : `a ${first.type} step`}
+                {state.agents[first.agentId]?.name}: {first.type === "decision" ? "a decision" : `${/^[aeiou]/.test(first.type) ? "an" : "a"} ${first.type} step`}
               </span>
             </span>
           </button>
