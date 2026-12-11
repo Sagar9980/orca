@@ -128,7 +128,10 @@ Plan and progress: [orchestrator.md](orchestrator.md).
       parallel workers wait for Phase F.
 - [x] Verify against the acceptance criteria, send failures back to the Builder, stop at the retry limit.
 - [x] Run-level budget across all workers.
-- [ ] `fix --team` on the CLI, a Team box in the desktop app, and a single-vs-team eval baseline.
+- [x] `fix --team` on the CLI (`--fake`, `--runner claude-code`), checked with one real run.
+- [x] A Team box in the desktop app's composer, checked end to end with a fake team run.
+- [x] A single-vs-team eval baseline (`eval --team`, `--runner claude-code`): both 7/7, the team at 2.4x the
+      tokens, so one agent stays the default.
 
 **Done when:** a one-line idea produces a plan, a Builder and a Tester, a fix loop and a report, with no second prompt.
 

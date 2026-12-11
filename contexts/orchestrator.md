@@ -89,9 +89,22 @@ and the worker's pause between turns throws `GraphInterrupt` up through the orch
 1. Refactor `run.ts` into `runAgent()` (no behavior change).
 2. Roster + role policies.
 3. Orchestrator graph with fake model, engine tests.
-4. CLI flag (`fix --team`), one real Haiku run on the test project.
-5. Desktop toggle, check end to end in the app.
-6. Evals: single vs team baseline. Decide the default from the numbers.
+4. CLI flag (`fix --team`, plus `--fake` and `--runner claude-code`), one real run on the test project. Done
+   2026-12-11 on Claude Code (Opus 5.5): all four agents ran, 4 of 4 checks passed in the first round.
+5. Desktop toggle, check end to end in the app. Done 2026-12-11: a Team box in the composer (off by default), saved
+   on the run (`team` column, migration 0003); a fake team run in the app went from the plan's question to a passed
+   check.
+6. Evals: single vs team baseline. Decide the default from the numbers. Done 2026-12-11 on Claude Code (Opus 5.5),
+   7 tasks once each (`eval --runner claude-code`, with and without `--team`):
+
+   | Setup     | Passed | Tokens per task | Seconds per task |
+   | --------- | ------ | --------------- | ---------------- |
+   | One agent | 7/7    | 132k            | 15               |
+   | Team      | 7/7    | 323k            | 54               |
+
+   The team costs about 2.4x the tokens and 3.6x the time for the same result, so **one agent stays the default** and
+   the team is opt-in. The tasks are too easy to tell the two apart; the team needs harder tasks (several files, a
+   vague request) to earn its cost, and a Haiku run for dollar numbers. Claude Code's "turns" count agent replies.
 
 **Done when:** a one-line idea produces a plan, a Builder, a Tester and a Reviewer, a fix loop and a report, with no
 second prompt, and the evals show what the team costs against a single Builder.
