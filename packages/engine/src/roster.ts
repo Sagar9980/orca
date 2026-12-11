@@ -5,7 +5,7 @@ import { decide, type Decision, type Policy } from "./policy.js";
 // limits. Role rules sit on top of the base policy in policy.ts and are enforced in the gate, never only in the prompt.
 // Claude Code's tools map onto the same calls (decideClaudeTool), so the rules hold for both runners.
 
-export type RoleId = "builder" | "tester" | "reviewer";
+export type RoleId = "planner" | "builder" | "tester" | "reviewer";
 
 export interface Role {
   id: RoleId;
@@ -47,6 +47,36 @@ function relPath(root: string, p: string): string {
   return path.normalize(path.isAbsolute(p) ? path.relative(root, p) : p);
 }
 
+/** A read-only policy: no edits, and only commands that can't change anything. */
+function readOnly(name: string): Policy {
+  return (root, tool, input) => {
+    if (tool === "edit_file")
+      return { verdict: "deny", reason: `Denied: the ${name} only reads; it can't edit files.` };
+    if (tool === "run_command" && !readOnlyCommand(String((input as { command?: unknown } | null)?.command ?? "")))
+      return { verdict: "deny", reason: `Denied: the ${name} only runs commands that read, such as git diff or cat.` };
+    return decide(root, tool, input);
+  };
+}
+
+/** Looks around and writes the team's plan as JSON, which orchestrator.ts checks with a schema. */
+const planner: Role = {
+  id: "planner",
+  name: "Planner",
+  prompt: `You are the Planner. Look at the project only as much as you need to plan the task: where the code is and how
+its tests run. Don't change anything. Then reply with only this JSON object, no other text:
+{"summary": "<the plan in one sentence>",
+ "agents": [{"role": "builder", "mission": "<what to change>"}, {"role": "tester", "mission": "<what to test>"},
+            {"role": "reviewer", "mission": "<what to check>"}],
+ "criteria": [{"text": "<what must be true when done>", "command": "<shell command that exits 0 only when it holds>"}],
+ "questions": [{"prompt": "<a decision only the human can make>", "options": ["<a>", "<b>"], "recommended": "<a>"}]}
+Always include a builder. Leave out the tester when nothing can be tested, and the reviewer for a trivial change. Leave
+out a criterion's command when no command can check it. Ask questions only when the task can't go on without the
+human's answer; usually there are none.`,
+  policy: readOnly("Planner"),
+  budgetShare: 0.1,
+  maxTurns: 10,
+};
+
 const builder: Role = {
   id: "builder",
   name: "Builder",
@@ -78,7 +108,7 @@ code is wrong, say what is wrong instead of fixing it.`,
   maxTurns: 20,
 };
 
-/** The Reviewer only reads: no edits, and only commands that can't change anything. */
+/** The Reviewer only reads, so its verdict is about the Builder's work as it stands. */
 const reviewer: Role = {
   id: "reviewer",
   name: "Reviewer",
@@ -86,18 +116,12 @@ const reviewer: Role = {
 check it against the task: is it correct, complete and no bigger than needed? You can't edit files or run commands that
 change anything. End with \`Verdict: pass\` on its own line if it's ready, or \`Verdict: issues\` followed by one line per
 problem.`,
-  policy(root, name, input): Decision {
-    if (name === "edit_file")
-      return { verdict: "deny", reason: "Denied: the Reviewer only reads; it can't edit files." };
-    if (name === "run_command" && !readOnlyCommand(String((input as { command?: unknown } | null)?.command ?? "")))
-      return { verdict: "deny", reason: "Denied: the Reviewer only runs commands that read, such as git diff or cat." };
-    return decide(root, name, input);
-  },
+  policy: readOnly("Reviewer"),
   budgetShare: 0.15,
   maxTurns: 10,
 };
 
-export const ROSTER: Record<RoleId, Role> = { builder, tester, reviewer };
+export const ROSTER: Record<RoleId, Role> = { planner, builder, tester, reviewer };
 
 /** A role's instructions, placed last so they win where they differ from the general ones. */
 export function roleText(instructions: string): string {

@@ -1,7 +1,7 @@
 import { openHumanRequests, replay, type ClientCommand, type RunEvent } from "@orca/shared";
 import { beforeAll, describe, expect, it } from "vitest";
 import { fakeClient } from "../src/fakeClient.js";
-import { startRun, type RunHandle } from "../src/run.js";
+import { startRun, type RunHandle, type StartRunOptions } from "../src/run.js";
 import { git, testRepo } from "./helpers.js";
 
 let repo: string;
@@ -10,7 +10,12 @@ beforeAll(async () => {
 });
 
 /** Starts a run on the fake model; `react` sees every event and may send commands back. */
-async function fakeRun(runId: string, react: (e: RunEvent, send: (c: ClientCommand) => void) => void, branch?: string) {
+async function fakeRun(
+  runId: string,
+  react: (e: RunEvent, send: (c: ClientCommand) => void) => void,
+  branch?: string,
+  extra: Partial<StartRunOptions> = {},
+) {
   const events: RunEvent[] = [];
   let handle: RunHandle | undefined;
   const send = (c: ClientCommand) => setTimeout(() => handle!.send(c), 5);
@@ -21,6 +26,7 @@ async function fakeRun(runId: string, react: (e: RunEvent, send: (c: ClientComma
     branch,
     maxUsd: 1,
     client: fakeClient({ delayMs: 5 }),
+    ...extra,
     onEvent(e) {
       events.push(e);
       react(e, send);
@@ -103,5 +109,53 @@ describe("startRun", () => {
     const { state } = await fakeRun("r5", () => {}, "no-such-branch");
     expect(state.run.status).toBe("failed");
     expect(state.run.summary).toMatch(/doesn't exist/);
+  });
+
+  it("runs a team: plans, asks, builds, tests, reviews and verifies", async () => {
+    const { state, events } = await fakeRun(
+      "t1",
+      (e, send) => {
+        if (e.type !== "human.requested") return;
+        const response = e.request.type === "decision" ? "Spanish" : "Approved";
+        send({ type: "human.respond", runId: e.runId, requestId: e.request.id, response });
+      },
+      undefined,
+      { team: true },
+    );
+
+    expect(state.run.summary).toContain("1 of 1 checks passed.");
+    expect(state.run.status).toBe("done");
+    expect(Object.keys(state.agents)).toEqual(["planner", "builder", "tester", "reviewer"]);
+    expect(Object.values(state.agents).map((a) => a.status)).toEqual(["done", "done", "done", "done"]);
+    expect(state.agents.builder!.mission).toBe("Add ORCA_DEMO.md with a one-line note.");
+    expect(state.run.plan.map((s) => `${s.id}:${s.status}`)).toEqual([
+      "plan:done",
+      "builder:done",
+      "tester:done",
+      "reviewer:done",
+      "verify:done",
+      "report:done",
+    ]);
+
+    const requests = Object.values(state.humanRequests);
+    expect(requests.map((r) => [r.type, r.agentId])).toEqual([
+      ["decision", "planner"],
+      ["approval", "builder"],
+    ]);
+    expect(requests[0]!.options).toEqual(["English", "Spanish"]);
+    // The answer reaches the Builder, and the check ran for real in the worktree.
+    const builderPrompt = state.messages.find((m) => m.agentId === "builder" && m.kind === "prompt")!;
+    expect(builderPrompt.text).toContain("Which language should the note be in? Spanish");
+    expect(state.messages.map((m) => m.text)).toContain("Passed: ORCA_DEMO.md exists (`test -f ORCA_DEMO.md`)");
+    expect(state.run.summary).toContain("1 of 1 checks passed.");
+    expect(events.filter((e) => e.type === "run.finished")).toHaveLength(1);
+    expect(git(repo, "show", "orca/run-t1:ORCA_DEMO.md")).toContain("fake model");
+  });
+
+  it("stops a team run cleanly when the budget can't cover an agent", async () => {
+    const { state } = await fakeRun("t2", answerAll("Approved"), undefined, { team: true, maxUsd: 0.01 });
+    expect(state.run.status).toBe("failed");
+    expect(state.run.summary).toMatch(/^The budget ran out before the Planner could start/);
+    expect(state.run.workBranch).toBeNull();
   });
 });
