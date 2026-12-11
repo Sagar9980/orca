@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { grade, loadTasks, runTask, summarize, taskRepo, type EvalResult } from "../src/evals.js";
+import { grade, loadTasks, runTask, runTaskAsRun, summarize, taskRepo, type EvalResult } from "../src/evals.js";
+import { fakeClient } from "../src/fakeClient.js";
 import type { WorkerEvent } from "../src/worker.js";
 import { endTurn, exists, scriptedClient, toolTurn } from "./helpers.js";
 
@@ -87,6 +88,22 @@ describe("runTask", () => {
     const client = scriptedClient((n) => toolTurn("read_file", { path: n % 2 ? "src/slug.js" : "package.json" }));
     const result = await runTask(slug, 2, { ...options, maxTurns: 3, client });
     expect(result).toMatchObject({ attempt: 2, passed: false, stop: "turns", turns: 3 });
+  });
+});
+
+describe("runTaskAsRun", () => {
+  // The scripted team only adds ORCA_DEMO.md, so its own check passes and the task's check fails: the run is graded
+  // by the task, not by the plan the team wrote for itself.
+  it("runs a team with nobody watching and grades the task", async () => {
+    const slug = tasks.find((t) => t.name === "slug-regex")!;
+    const client = fakeClient({ delayMs: 0 });
+    const result = await runTaskAsRun(slug, 1, { ...options, client, team: true, runner: "loop", keep: true });
+    repos.push(result.dir!);
+    expect(result).toMatchObject({ task: "slug-regex", passed: false, stop: "done", approvals: 1 });
+    expect(await exists(path.join(result.dir!, "ORCA_DEMO.md"))).toBe(true);
+    expect(result.turns).toBeGreaterThan(4);
+    expect(result.tokens).toBeGreaterThan(0);
+    expect(result.costUsd).toBeGreaterThan(0);
   });
 });
 

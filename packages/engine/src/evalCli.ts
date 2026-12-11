@@ -5,14 +5,18 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
+import type { RunEvent } from "@orca/shared";
+import { checkClaudeLogin } from "./claudeCode.js";
 import { DEFAULT_MODEL, modelInfo } from "./models.js";
-import { loadTasks, runTask, summarize, type EvalResult, type EvalSummary } from "./evals.js";
+import { loadTasks, runTask, runTaskAsRun, summarize, type EvalResult, type EvalSummary } from "./evals.js";
 import type { WorkerEvent } from "./worker.js";
 
 // Runs the eval set and reports pass rate, cost and turns, so a change to the engine, a prompt or the model can be
 // measured. Results go to evals/results/<time>-<model>/: summary.json plus one event log per task run.
 // Usage: pnpm --filter @orca/engine eval [task ...] [--model claude-opus-5-5] [--budget 0.25] [--turns 30]
-//          [--repeat 3] [--baseline evals/results/<run>] [--keep] [--yes]
+//          [--repeat 3] [--baseline evals/results/<run>] [--keep] [--yes] [--team] [--runner claude-code]
+// --team runs a Planner, Builder, Tester and Reviewer per task; --runner claude-code runs on the user's Claude Code
+// login, which reports tokens but no cost.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RESULTS_DIR = path.join(here, "../evals/results");
@@ -29,12 +33,17 @@ const { positionals, values } = parseArgs({
     baseline: { type: "string" },
     keep: { type: "boolean", default: false },
     yes: { type: "boolean", default: false },
+    team: { type: "boolean", default: false },
+    runner: { type: "string", default: "loop" },
   },
 });
 const model = values.model;
 const maxUsd = Number(values.budget);
 const maxTurns = Number(values.turns);
 const repeat = Number(values.repeat);
+const team = values.team;
+const runner = values.runner as "loop" | "claude-code";
+const claudeCode = runner === "claude-code";
 
 const fail = (message: string): never => {
   console.error(message);
@@ -49,13 +58,21 @@ try {
 if (!Number.isFinite(maxUsd) || maxUsd <= 0) fail(`--budget must be a positive number of US dollars per task.`);
 if (!Number.isInteger(maxTurns) || maxTurns <= 0) fail(`--turns must be a positive whole number.`);
 if (!Number.isInteger(repeat) || repeat <= 0) fail(`--repeat must be a positive whole number.`);
-if (!process.env[keyName]) fail(`Set ${keyName} in packages/engine/.env (see .env.example).`);
+if (runner !== "loop" && runner !== "claude-code") fail(`--runner must be loop or claude-code.`);
+if (claudeCode) {
+  const login = await checkClaudeLogin();
+  if (!login.signedIn) fail(login.detail ?? "Claude Code is not signed in. Run `claude auth login` in a terminal.");
+} else if (!process.env[keyName]) fail(`Set ${keyName} in packages/engine/.env (see .env.example).`);
 
 const tasks = await loadTasks(undefined, positionals).catch((err: Error) => fail(err.message));
 const baseline = values.baseline ? await readBaseline(values.baseline) : null;
 
-console.log(`${tasks.length} tasks × ${repeat} on ${model}, up to $${maxUsd} and ${maxTurns} turns each.`);
-console.log(`At most $${(tasks.length * repeat * maxUsd).toFixed(2)} in total.`);
+const setup = `${team ? "a team" : "one agent"} on ${claudeCode ? "Claude Code" : model}`;
+if (claudeCode) console.log(`${tasks.length} tasks × ${repeat}, ${setup}, no dollar budget.`);
+else {
+  console.log(`${tasks.length} tasks × ${repeat}, ${setup}, up to $${maxUsd} and ${maxTurns} turns each.`);
+  console.log(`At most $${(tasks.length * repeat * maxUsd).toFixed(2)} in total.`);
+}
 // Nobody answers the gate during an eval, so the human approves once, up front.
 if (!values.yes) {
   console.log(
@@ -69,7 +86,7 @@ if (!values.yes) {
 }
 
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-const out = path.join(RESULTS_DIR, `${stamp}-${model}`);
+const out = path.join(RESULTS_DIR, `${stamp}-${claudeCode ? "claude-code" : model}${team ? "-team" : ""}`);
 await fs.mkdir(out, { recursive: true });
 
 const results: EvalResult[] = [];
@@ -77,17 +94,29 @@ for (const task of tasks) {
   for (let attempt = 1; attempt <= repeat; attempt++) {
     const label = repeat > 1 ? `${task.name} #${attempt}` : task.name;
     process.stdout.write(`\n${label.padEnd(24)} `);
-    const log: WorkerEvent[] = [];
-    const result = await runTask(task, attempt, {
-      model,
-      maxUsd,
-      maxTurns,
-      keep: values.keep,
-      onEvent: (event) => {
-        log.push(event);
-        if (event.kind === "turn") process.stdout.write(".");
-      },
-    }).catch((err) =>
+    const log: (WorkerEvent | RunEvent)[] = [];
+    const common = { model, maxUsd, maxTurns, keep: values.keep };
+    const single = !team && !claudeCode;
+    const result = await (
+      single
+        ? runTask(task, attempt, {
+            ...common,
+            onEvent: (event) => {
+              log.push(event);
+              if (event.kind === "turn") process.stdout.write(".");
+            },
+          })
+        : runTaskAsRun(task, attempt, {
+            ...common,
+            team,
+            runner,
+            onEvent: (event) => {
+              log.push(event);
+              if (event.type === "agent.spawned") process.stdout.write(event.agent.name[0]!);
+              if (event.type === "message.sent" && event.message.kind === "reply") process.stdout.write(".");
+            },
+          })
+    ).catch((err) =>
       err instanceof Anthropic.AuthenticationError
         ? fail("\n\nThe API key was rejected. Check packages/engine/.env.")
         : Promise.reject(err),
@@ -99,7 +128,8 @@ for (const task of tasks) {
     );
     const mark = result.passed ? "✓ pass" : "✗ FAIL";
     process.stdout.write(
-      ` ${mark}  ${result.turns} turns  $${result.costUsd.toFixed(4)}  ${result.seconds}s  (${result.stop})`,
+      ` ${mark}  ${result.turns} turns  ${claudeCode ? `${result.tokens} tokens` : `$${result.costUsd.toFixed(4)}`}  ` +
+        `${result.seconds}s  (${result.stop})`,
     );
     if (result.error) process.stdout.write(`\n  ${result.error}`);
     if (result.dir) process.stdout.write(`\n  Kept in ${result.dir}`);
@@ -107,24 +137,43 @@ for (const task of tasks) {
 }
 
 const summary = summarize(results);
-const saved = { model, maxUsd, maxTurns, repeat, startedAt: stamp, engine: engineVersion(), summary, results };
+const saved = {
+  model,
+  team,
+  runner,
+  maxUsd,
+  maxTurns,
+  repeat,
+  startedAt: stamp,
+  engine: engineVersion(),
+  summary,
+  results,
+};
 await fs.writeFile(path.join(out, "summary.json"), JSON.stringify(saved, null, 2) + "\n");
 
-console.log(`\n\n${describe(summary)}`);
+console.log(`\n\n${describe(summary, !claudeCode)}`);
 if (baseline) compare(baseline, summary, results);
 console.log(`\nResults and event logs: ${path.relative(process.cwd(), out)}`);
 
-function describe(s: EvalSummary): string {
+/** `dollars` is false for Claude Code runs, which report no cost. */
+function describe(s: EvalSummary, dollars: boolean): string {
   return [
     `Passed ${s.passed}/${s.runs} (${(s.passRate * 100).toFixed(0)}%)`,
-    `$${s.totalUsd.toFixed(4)} total, $${s.meanUsd.toFixed(4)} per task`,
-    `${s.usdPerPass === null ? "no passes" : `$${s.usdPerPass.toFixed(4)} per passed task`}`,
+    ...(dollars
+      ? [
+          `$${s.totalUsd.toFixed(4)} total, $${s.meanUsd.toFixed(4)} per task`,
+          `${s.usdPerPass === null ? "no passes" : `$${s.usdPerPass.toFixed(4)} per passed task`}`,
+        ]
+      : []),
     `${s.meanTurns.toFixed(1)} turns per task`,
+    `${Math.round(s.meanTokens ?? 0)} tokens per task`,
   ].join(" · ");
 }
 
 interface Saved {
   model: string;
+  team?: boolean;
+  runner?: string;
   engine: string;
   summary: EvalSummary;
   results: EvalResult[];
@@ -138,7 +187,8 @@ async function readBaseline(p: string): Promise<Saved> {
 
 /** Prints the baseline's numbers and every task whose pass rate changed. */
 function compare(base: Saved, now: EvalSummary, results: EvalResult[]) {
-  console.log(`Baseline (${base.model}, engine ${base.engine}): ${describe(base.summary)}`);
+  const who = `${base.runner === "claude-code" ? "Claude Code" : base.model}${base.team ? ", team" : ""}`;
+  console.log(`Baseline (${who}, engine ${base.engine}): ${describe(base.summary, base.runner !== "claude-code")}`);
   const rate = (rs: EvalResult[], task: string) => {
     const mine = rs.filter((r) => r.task === task);
     return mine.length ? mine.filter((r) => r.passed).length / mine.length : null;
