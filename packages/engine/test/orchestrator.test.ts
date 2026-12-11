@@ -70,7 +70,7 @@ async function team(script: Script = {}) {
         output: ok ? "[exit code 0]" : "1 failing\n[exit code 1]",
       }));
     },
-    planned: (list) => phases.push(`planned:${list.join(",")}`),
+    planned: (list, summary) => phases.push(`planned:${list.join(",")}:${summary}`),
     progress: (phase, status) => phases.push(`${phase}:${status}`),
     stopped: () => stopped,
   };
@@ -116,7 +116,7 @@ describe("runTeam", () => {
     expect(roles).toEqual(["planner", "builder", "tester", "reviewer"]);
     expect(checked).toEqual([["npm test"]]);
     expect(result).toMatchObject({ ok: true, rounds: 1, summary: "builder done. 1 of 1 checks passed." });
-    expect(phases[2]).toBe("planned:plan,builder,tester,reviewer,verify,report");
+    expect(phases[2]).toBe("planned:plan,builder,tester,reviewer,verify,report:Fix the cart total.");
     expect(phases.at(-1)).toBe("report:done");
 
     const [, builder, tester, reviewer] = calls;

@@ -77,8 +77,8 @@ export interface TeamDeps {
   ask(questions: PlanQuestion[]): Promise<string[]>;
   /** Runs the criteria that have a command, in the worktree. */
   check(criteria: Criterion[]): Promise<CheckResult[]>;
-  /** The plan is known: which phases this run will go through. */
-  planned(phases: Phase[]): void;
+  /** The plan is known: which phases this run will go through, and the plan in one sentence. */
+  planned(phases: Phase[], summary: string): void;
   /** A phase started or finished. */
   progress(phase: Phase, status: "active" | "done"): void;
   /** True once the user stopped the run. */
@@ -194,7 +194,7 @@ export async function runTeam(deps: TeamDeps, options: TeamOptions): Promise<Tea
     const roles = (["builder", "tester", "reviewer"] as const).filter((r) =>
       parsed.plan.agents.some((a) => a.role === r),
     );
-    deps.planned(["plan", ...roles, "verify", "report"]);
+    deps.planned(["plan", ...roles, "verify", "report"], parsed.plan.summary);
     return { reports: [report], plan: parsed.plan };
   }
 

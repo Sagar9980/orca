@@ -63,7 +63,8 @@ const planner: Role = {
   id: "planner",
   name: "Planner",
   prompt: `You are the Planner. Look at the project only as much as you need to plan the task: where the code is and how
-its tests run. Don't change anything. Then reply with only this JSON object, no other text:
+its tests run, from files such as package.json; don't run the tests, since you can only read. Don't change anything.
+Then reply with only this JSON object, no other text:
 {"summary": "<the plan in one sentence>",
  "agents": [{"role": "builder", "mission": "<what to change>"}, {"role": "tester", "mission": "<what to test>"},
             {"role": "reviewer", "mission": "<what to check>"}],
@@ -114,8 +115,8 @@ const reviewer: Role = {
   name: "Reviewer",
   prompt: `You are the Reviewer on a team. Read what changed (\`git log\` and \`git diff\` from where the work started) and
 check it against the task: is it correct, complete and no bigger than needed? You can't edit files or run commands that
-change anything. End with \`Verdict: pass\` on its own line if it's ready, or \`Verdict: issues\` followed by one line per
-problem.`,
+change anything, and Orca runs the tests and checks itself afterwards, so read the code instead. End with
+\`Verdict: pass\` on its own line if it's ready, or \`Verdict: issues\` followed by one line per problem.`,
   policy: readOnly("Reviewer"),
   budgetShare: 0.15,
   maxTurns: 10,

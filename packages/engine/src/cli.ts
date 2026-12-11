@@ -5,13 +5,21 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { Command } from "@langchain/langgraph";
+import { replay, type RunEvent } from "@orca/shared";
+import { fakeClient } from "./fakeClient.js";
+import { checkClaudeLogin } from "./claudeCode.js";
 import { DEFAULT_MODEL, modelInfo } from "./models.js";
+import { startRun } from "./run.js";
 import { buildWorker, type ApprovalAnswer, type ApprovalRequest, type WorkerEvent } from "./worker.js";
 import { closeWorkspace, fixtureRepo, openWorkspace } from "./workspace.js";
 
 // Run one worker on its own branch of a project, print every step, and ask y/n when the gate needs a human.
 // The project must be in a git repo; with no project given, it runs on the built-in test project.
+// --team runs a Planner, Builder, Tester and Reviewer instead (orchestrator.ts), printed from its RunEvents, and --fake
+// gives the team the scripted fake model, for free. --runner claude-code runs the team on the user's own Claude Code
+// login (`claude auth login`) instead of an API key; Claude Code picks the model, and the budget isn't enforced.
 // Usage: pnpm --filter @orca/engine fix [project folder] [task] [--model claude-opus-5-5] [--budget 0.25] [--turns 30]
+//        [--team] [--fake] [--runner claude-code]
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // pnpm passes a literal "--" through to the script, which would turn every flag after it into a positional.
@@ -23,6 +31,9 @@ const { positionals, values } = parseArgs({
     model: { type: "string", default: DEFAULT_MODEL },
     budget: { type: "string", default: "0.25" },
     turns: { type: "string", default: "30" },
+    team: { type: "boolean", default: false },
+    fake: { type: "boolean", default: false },
+    runner: { type: "string", default: "loop" },
   },
 });
 const source = path.resolve(positionals[0] ?? path.join(here, "../fixtures/buggy-project"));
@@ -41,6 +52,16 @@ if (!Number.isInteger(maxTurns) || maxTurns <= 0) {
   process.exit(1);
 }
 
+const runner = values.runner;
+if (runner !== "loop" && runner !== "claude-code") {
+  console.error(`--runner must be loop or claude-code (got "${runner}").`);
+  process.exit(1);
+}
+if (runner === "claude-code" && !values.team) {
+  console.error("--runner claude-code works with --team.");
+  process.exit(1);
+}
+
 let provider: ReturnType<typeof modelInfo>["provider"];
 try {
   provider = modelInfo(model).provider;
@@ -49,7 +70,7 @@ try {
   process.exit(1);
 }
 const keyName = provider === "grok" ? "GROK_API_KEY" : "ANTHROPIC_API_KEY";
-if (!process.env[keyName]) {
+if (runner === "loop" && !values.fake && !process.env[keyName]) {
   console.error(`Set ${keyName} in packages/engine/.env (see .env.example).`);
   process.exit(1);
 }
@@ -57,6 +78,14 @@ if (!process.env[keyName]) {
 // The built-in test project isn't a repo of its own, so it gets a throwaway one and runs like a real project.
 const project = positionals[0] ? source : await fixtureRepo(source);
 const runId = randomUUID().slice(0, 8);
+if (values.team) {
+  await runTeamHere();
+  process.exit();
+}
+if (values.fake) {
+  console.error("--fake works with --team; a single worker run needs a real model.");
+  process.exit(1);
+}
 const ws = await openWorkspace(project, runId);
 console.log(`Working on branch ${ws.branch} of ${ws.repo}\n  in ${ws.root}`);
 console.log(`  ${model}, budget $${maxUsd}, up to ${maxTurns} turns\n`);
@@ -148,4 +177,116 @@ function print(event: WorkerEvent) {
       console.log(`\n■ ${event.detail}`);
       break;
   }
+}
+
+/** A team run through `startRun`, printed from its RunEvents, with approvals and decisions asked here. */
+async function runTeamHere() {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const events: RunEvent[] = [];
+  const names = new Map<string, string>();
+  const name = (id: string) => names.get(id) ?? names.get(id.split(".")[0]!) ?? id;
+  let lastActivity = "";
+  const questions: Promise<void>[] = [];
+
+  if (runner === "claude-code") {
+    const login = await checkClaudeLogin();
+    if (!login.signedIn) {
+      console.error(login.detail ?? "Claude Code is not signed in. Run `claude auth login` in a terminal.");
+      process.exitCode = 1;
+      rl.close();
+      return;
+    }
+    console.log(`Claude Code, signed in${login.plan ? ` on the ${login.plan} plan` : ""}`);
+  }
+  const using =
+    runner === "claude-code"
+      ? "Claude Code, no dollar budget"
+      : `${values.fake ? "fake model" : model}, budget $${maxUsd}`;
+  console.log(`Team run on ${project}\n  ${using}\n`);
+  const handle = startRun({
+    runId,
+    title: task,
+    project,
+    model,
+    maxUsd,
+    maxTurns,
+    team: true,
+    ...(runner === "claude-code"
+      ? { runner }
+      : values.fake
+        ? { client: fakeClient({ delayMs: 50 }) }
+        : { apiKey: process.env[keyName] }),
+    onEvent(event) {
+      events.push(event);
+      switch (event.type) {
+        case "run.updated":
+          if (event.patch.workBranch) console.log(`Working on branch ${event.patch.workBranch}`);
+          break;
+        case "run.plan_updated": {
+          const active = event.plan.find((s) => s.status === "active");
+          if (active) console.log(`\n── ${active.label} ──`);
+          break;
+        }
+        case "agent.spawned":
+          names.set(event.agent.id, event.agent.name);
+          console.log(`▶ ${event.agent.name}: ${event.agent.mission}`);
+          break;
+        case "agent.updated":
+          if (event.patch.status === "done" || event.patch.status === "issue")
+            console.log(`${event.patch.status === "done" ? "✓" : "✗"} ${name(event.agentId)}: ${event.patch.summary}`);
+          else if (!event.patch.status && event.patch.summary)
+            console.log(`  ${name(event.agentId)}: ${event.patch.summary}`);
+          break;
+        case "subagent.updated":
+          if (event.patch.state === "working" && event.patch.activity && event.patch.activity !== lastActivity) {
+            lastActivity = event.patch.activity;
+            console.log(`  · ${event.patch.activity}`);
+          }
+          break;
+        case "message.sent": {
+          const { from, kind, text } = event.message;
+          // Prompts are long and repeat the plan; the agents' replies and Orca's notes are what's worth reading.
+          if (kind === "prompt" || kind === "question" || from === "human") break;
+          const who = from === "orchestrator" ? "Orca" : name(from);
+          const shown = (text.length > 600 ? `${text.slice(0, 600)}…` : text).replace(/\n/g, "\n    ");
+          console.log(kind === "issue" ? `  ⚠ ${who}: ${shown}` : `  ${who}: ${shown}`);
+          break;
+        }
+        case "human.requested": {
+          const { id, type, prompt, options, recommended } = event.request;
+          questions.push(
+            (async () => {
+              let response: string;
+              if (type === "decision") {
+                const choices = options?.length ? ` [${options.join(" / ")}]` : "";
+                const reply = await rl
+                  .question(`\n? ${prompt}${choices} (${recommended ?? "no default"}) `)
+                  .catch(() => "");
+                response = reply.trim() || recommended || "";
+              } else {
+                const reply = await rl.question(`\n? ${prompt}\n  Allow? [y/N] `).catch(() => "");
+                response = /^y(es)?$/i.test(reply.trim()) ? "Approved" : "Declined";
+              }
+              handle.send({ type: "human.respond", runId, requestId: id, response });
+            })(),
+          );
+          break;
+        }
+        case "run.finished":
+          console.log(`\n${event.status === "done" ? "Done" : "Failed"}: ${event.summary}`);
+          break;
+      }
+    },
+  });
+  await handle.done;
+  await Promise.all(questions);
+  rl.close();
+  const state = replay(events)!;
+  // Claude Code doesn't report spend through the run; on a Claude plan nothing is billed per token.
+  if (runner === "loop") console.log(`Spent $${state.run.budget.spentUsd.toFixed(4)} of $${maxUsd}.`);
+  if (state.run.workBranch)
+    console.log(
+      `Changes are on branch ${state.run.workBranch}. Review with:\n  git -C "${project}" log -p HEAD..${state.run.workBranch}`,
+    );
+  if (state.run.status !== "done") process.exitCode = 1;
 }

@@ -381,6 +381,8 @@ export function startRun(options: StartRunOptions): RunHandle {
   /** The orchestrator runs the team; the Planner's card is already up. */
   async function runTeamOf(ws: Workspace, task: string, planner: AgentSlot): Promise<AgentResult> {
     const spawned = new Set([planner.id]);
+    /** Agents that have run once, so a fix round can say it is going again. */
+    const ran = new Set<string>();
     let steps: PlanStep[] = (Object.keys(PHASE_LABELS) as Phase[]).map((id) => ({
       id,
       label: PHASE_LABELS[id],
@@ -405,12 +407,15 @@ export function startRun(options: StartRunOptions): RunHandle {
           if (!spawned.has(agent.id)) {
             spawned.add(agent.id);
             spawnAgent(agent, mission);
-          } else status(agent, "working", { state: "working", waitingOn: null, activity: "Working on it again" });
+          } else if (ran.has(agent.id))
+            status(agent, "working", { state: "working", waitingOn: null, activity: "Working on it again" });
+          ran.add(agent.id);
           const result = await runAgent(agent, ws, brief, {
             maxUsd: cap,
             maxTurns: Math.min(agent.role.maxTurns, maxTurns),
           });
-          finishAgent(agent, result.ok, result.summary);
+          // The Planner's reply is the plan's JSON; its card gets the plan's summary once the plan is read.
+          finishAgent(agent, result.ok, role === "planner" && result.ok ? "Wrote the plan." : result.summary);
           return result;
         },
         ask: (questions) => askDecisions(planner, questions),
@@ -443,7 +448,8 @@ export function startRun(options: StartRunOptions): RunHandle {
           }
           return results;
         },
-        planned(phases) {
+        planned(phases, summary) {
+          if (summary) emit("agent.updated", { agentId: planner.id, patch: { summary } });
           steps = phases.map((id) => steps.find((s) => s.id === id)!);
           emit("run.plan_updated", { plan: steps });
         },

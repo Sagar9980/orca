@@ -128,6 +128,8 @@ describe("startRun", () => {
     expect(Object.keys(state.agents)).toEqual(["planner", "builder", "tester", "reviewer"]);
     expect(Object.values(state.agents).map((a) => a.status)).toEqual(["done", "done", "done", "done"]);
     expect(state.agents.builder!.mission).toBe("Add ORCA_DEMO.md with a one-line note.");
+    expect(state.agents.planner!.summary).toBe("Add a short note to the project.");
+    expect(state.subAgents["planner.worker"]!.activity).not.toBe("Working on it again");
     expect(state.run.plan.map((s) => `${s.id}:${s.status}`)).toEqual([
       "plan:done",
       "builder:done",
