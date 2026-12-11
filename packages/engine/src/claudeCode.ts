@@ -10,7 +10,8 @@ import {
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { decide, SECRETS_FILE, type Decision } from "./policy.js";
+import { decide, SECRETS_FILE, type Decision, type Policy } from "./policy.js";
+import { roleText } from "./roster.js";
 
 // A worker that runs the user's own Claude Code through the Claude Agent SDK, signed in with `claude auth login`.
 // Claude Code runs its own agent loop; Orca keeps the parts that are Orca's: every tool call passes Orca's policy
@@ -128,8 +129,8 @@ function describeLogin(account: AccountInfo, executable: string | null): ClaudeL
   };
 }
 
-/** Orca's policy for Claude Code's tools. Paths must stay inside the project; the rest maps to `decide()`. */
-export function decideClaudeTool(root: string, name: string, input: unknown): Decision {
+/** Orca's policy for Claude Code's tools. Paths must stay inside the project; the rest maps to `policy` (a role's). */
+export function decideClaudeTool(root: string, name: string, input: unknown, policy: Policy = decide): Decision {
   const args = (input ?? {}) as Record<string, unknown>;
   const target = typeof args.file_path === "string" ? args.file_path : typeof args.path === "string" ? args.path : "";
   const rel = target ? insideProject(root, target) : ".";
@@ -147,12 +148,12 @@ export function decideClaudeTool(root: string, name: string, input: unknown): De
     case "Edit":
     case "MultiEdit":
     case "NotebookEdit":
-      return decide(root, "edit_file", { path: rel, old_string: "x" });
+      return policy(root, "edit_file", { path: rel, old_string: "x" });
     case "Write":
       // Write replaces the whole file, so it counts as creating one.
-      return decide(root, "edit_file", { path: rel, old_string: "" });
+      return policy(root, "edit_file", { path: rel, old_string: "" });
     case "Bash":
-      return decide(root, "run_command", { command: args.command });
+      return policy(root, "run_command", { command: args.command });
     case "BashOutput":
     case "KillShell":
     case "TodoWrite":
@@ -201,6 +202,10 @@ export interface ClaudeCodeWorkerOptions {
   /** Aborted when the run is stopped. */
   signal: AbortSignal;
   onEvent(event: ClaudeCodeEvent): void;
+  /** The gate's policy; a role's from roster.ts. Defaults to the base policy. */
+  policy?: Policy;
+  /** The role's own instructions, added after Orca's. */
+  instructions?: string;
 }
 
 export interface ClaudeCodeResult {
@@ -226,7 +231,18 @@ End with one or two plain sentences on what you did, the way you'd tell a teamma
 }
 
 export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<ClaudeCodeResult> {
-  const { root, task, maxTurns, commits, ask, waitWhilePaused, signal, onEvent } = options;
+  const {
+    root,
+    task,
+    maxTurns,
+    commits,
+    ask,
+    waitWhilePaused,
+    signal,
+    onEvent,
+    policy = decide,
+    instructions = "",
+  } = options;
   const abort = new AbortController();
   signal.addEventListener("abort", () => abort.abort(), { once: true });
   /** The gate's decision per tool call, so canUseTool asks with the same reason. */
@@ -239,7 +255,7 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
     let decision: Decision;
     try {
       await waitWhilePaused();
-      decision = decideClaudeTool(root, input.tool_name, input.tool_input);
+      decision = decideClaudeTool(root, input.tool_name, input.tool_input, policy);
     } catch (err) {
       decision = { verdict: "deny", reason: `Denied: Orca couldn't check this call (${String(err)}).` };
     }
@@ -257,7 +273,7 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
   };
 
   const canUseTool: CanUseTool = async (name, input, { toolUseID }) => {
-    const decision = decisions.get(toolUseID) ?? decideClaudeTool(root, name, input);
+    const decision = decisions.get(toolUseID) ?? decideClaudeTool(root, name, input, policy);
     let allowed = decision.verdict === "allow";
     let reason = decision.reason;
     if (decision.verdict === "ask") {
@@ -277,7 +293,11 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
       cwd: root,
       maxTurns,
       permissionMode: "default",
-      systemPrompt: { type: "preset", preset: "claude_code", append: orcaInstructions(commits) },
+      systemPrompt: {
+        type: "preset",
+        preset: "claude_code",
+        append: orcaInstructions(commits) + roleText(instructions),
+      },
       canUseTool,
       hooks: { PreToolUse: [{ hooks: [gate] }] },
     },

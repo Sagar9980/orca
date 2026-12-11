@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { runClaudeCode, type ClaudeCodeEvent } from "./claudeCode.js";
 import { DEFAULT_MODEL } from "./models.js";
+import { ROSTER, type Role } from "./roster.js";
 import { buildWorker, type ApprovalAnswer, type ApprovalRequest, type WorkerEvent } from "./worker.js";
 import { closeWorkspace, openFolder, openWorkspace } from "./workspace.js";
 
@@ -23,13 +24,14 @@ import { closeWorkspace, openFolder, openWorkspace } from "./workspace.js";
 // Builder agent with one worker. The worker pauses before every model call, so Pause takes effect between turns and
 // the run continues from its checkpoint.
 
-/** A main agent and the one worker sub-agent that does its work. */
+/** A main agent, the one worker sub-agent that does its work, and the role it plays. */
 interface AgentSlot {
   id: string;
   worker: string;
+  role: Role;
 }
 
-const BUILDER: AgentSlot = { id: "builder", worker: "builder.worker" };
+const BUILDER: AgentSlot = { id: "builder", worker: "builder.worker", role: ROSTER.builder };
 
 /** How one agent's work ended. */
 interface AgentResult {
@@ -324,6 +326,8 @@ export function startRun(options: StartRunOptions): RunHandle {
           ask: async (call) => (await askHuman(agent, { calls: [call] }))[call.id] === true,
           waitWhilePaused,
           signal: stopSignal.signal,
+          policy: agent.role.policy,
+          instructions: agent.role.prompt,
           // Claude Code reports real paths (/private/var on macOS), so compare against the real worktree path.
           onEvent: (event) => onClaudeCodeEvent(fs.realpathSync(ws.root), event),
         });
@@ -341,6 +345,8 @@ export function startRun(options: StartRunOptions): RunHandle {
         maxTurns: limits.maxTurns,
         maxUsd: limits.maxUsd,
         apiKey,
+        policy: agent.role.policy,
+        instructions: agent.role.prompt,
         ...(client ? { client } : {}),
       });
       const thread = { configurable: { thread_id: `${runId}/${agent.id}` } };
@@ -404,7 +410,7 @@ export function startRun(options: StartRunOptions): RunHandle {
       },
     });
     const agent = BUILDER;
-    spawnAgent(agent, "Builder", title);
+    spawnAgent(agent, agent.role.name, title);
     if (ws.synced) message(agent, ORCHESTRATOR, HUMAN, "reply", ws.synced);
     if (ws.dirty && !ws.inPlace) {
       message(

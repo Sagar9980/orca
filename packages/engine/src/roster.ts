@@ -1,0 +1,105 @@
+import path from "node:path";
+import { decide, type Decision, type Policy } from "./policy.js";
+
+// The agents a run can staff, as config: what each one is told, what the gate lets it do, and its share of the run's
+// limits. Role rules sit on top of the base policy in policy.ts and are enforced in the gate, never only in the prompt.
+// Claude Code's tools map onto the same calls (decideClaudeTool), so the rules hold for both runners.
+
+export type RoleId = "builder" | "tester" | "reviewer";
+
+export interface Role {
+  id: RoleId;
+  name: string;
+  /** Added to the worker's instructions. Empty for the Builder, which does what a single-agent run always did. */
+  prompt: string;
+  /** The gate's policy for this role. */
+  policy: Policy;
+  /** Most of the run's remaining budget this role may spend, as a fraction. */
+  budgetShare: number;
+  maxTurns: number;
+}
+
+/** Test files and folders across the common layouts (JS/TS, Python, Go, Rust, Ruby). */
+const TEST_FILE =
+  /(^|\/)(tests?|__tests__|specs?)\/|\.(test|spec)\.[^/]+$|_(test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|(^|\/)conftest\.py$/;
+
+export function isTestFile(rel: string): boolean {
+  return TEST_FILE.test(rel);
+}
+
+/** Commands that only read. Anything else, or any output redirect, is denied to a read-only role. */
+const READ_ONLY_COMMAND =
+  /^(cat|head|tail|less|ls|tree|wc|sort|uniq|cut|nl|grep|rg|find|file|stat|diff|echo|pwd|true|git\s+(diff|log|show|status|blame|grep|ls-files|rev-parse|merge-base))\b/;
+
+export function readOnlyCommand(command: string): boolean {
+  // `2>&1` and `>/dev/null` write nothing; any other redirect could.
+  const rest = command.replace(/\d?>&\d|\d?>\s*\/dev\/null/g, "");
+  if (/>|\btee\b|\$\(|`/.test(rest)) return false;
+  if (/\bfind\b[^|;&]*\s-(delete|exec|execdir|ok|fprint\w*)\b/.test(rest)) return false;
+  return rest
+    .split(/&&|\|\||[|;]/)
+    .map((part) => part.trim())
+    .every((part) => part === "" || READ_ONLY_COMMAND.test(part));
+}
+
+/** A tool's path relative to the project, as the role rules compare it. */
+function relPath(root: string, p: string): string {
+  return path.normalize(path.isAbsolute(p) ? path.relative(root, p) : p);
+}
+
+const builder: Role = {
+  id: "builder",
+  name: "Builder",
+  prompt: "",
+  policy: decide,
+  budgetShare: 0.6,
+  maxTurns: 30,
+};
+
+/**
+ * The Tester edits only test files, so it can't quietly fix the code it is meant to check. Its commands are not
+ * limited: running tests needs ordinary commands, and no check on command text can stop a script from writing.
+ */
+const tester: Role = {
+  id: "tester",
+  name: "Tester",
+  prompt: `You are the Tester on a team. Another agent made the change. Write or extend tests that check what the task
+asks for, run them, and report which pass and which fail, with the failing output. You may only edit test files: if the
+code is wrong, say what is wrong instead of fixing it.`,
+  policy(root, name, input): Decision {
+    if (name === "edit_file") {
+      const rel = relPath(root, String((input as { path?: unknown } | null)?.path ?? ""));
+      if (!isTestFile(rel))
+        return { verdict: "deny", reason: `Denied: the Tester only edits test files, and ${rel} isn't one.` };
+    }
+    return decide(root, name, input);
+  },
+  budgetShare: 0.25,
+  maxTurns: 20,
+};
+
+/** The Reviewer only reads: no edits, and only commands that can't change anything. */
+const reviewer: Role = {
+  id: "reviewer",
+  name: "Reviewer",
+  prompt: `You are the Reviewer on a team. Read what changed (\`git log\` and \`git diff\` from where the work started) and
+check it against the task: is it correct, complete and no bigger than needed? You can't edit files or run commands that
+change anything. End with \`Verdict: pass\` on its own line if it's ready, or \`Verdict: issues\` followed by one line per
+problem.`,
+  policy(root, name, input): Decision {
+    if (name === "edit_file")
+      return { verdict: "deny", reason: "Denied: the Reviewer only reads; it can't edit files." };
+    if (name === "run_command" && !readOnlyCommand(String((input as { command?: unknown } | null)?.command ?? "")))
+      return { verdict: "deny", reason: "Denied: the Reviewer only runs commands that read, such as git diff or cat." };
+    return decide(root, name, input);
+  },
+  budgetShare: 0.15,
+  maxTurns: 10,
+};
+
+export const ROSTER: Record<RoleId, Role> = { builder, tester, reviewer };
+
+/** A role's instructions, placed last so they win where they differ from the general ones. */
+export function roleText(instructions: string): string {
+  return instructions ? `\n\nYour role on this team:\n${instructions}` : "";
+}

@@ -3,6 +3,7 @@ import path from "node:path";
 import { Command } from "@langchain/langgraph";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { GrokClient } from "../src/grok.js";
+import { ROSTER } from "../src/roster.js";
 import { buildWorker, type WorkerEvent } from "../src/worker.js";
 import { endTurn, exists, scriptedClient, testRepo, toolTurn, usage } from "./helpers.js";
 
@@ -170,6 +171,20 @@ describe("recovery", () => {
     const over = await run(() => endTurn(), { model: "grok-4.7", grok: priced, maxUsd: 0.1 });
     expect(over.state.limit).toBe("budget");
     expect(over.events.some((e) => e.kind === "tool_result")).toBe(false);
+  });
+
+  it("enforces a role's policy: the Tester can't edit the code it checks", async () => {
+    const before = await fs.readFile(path.join(root, "src/cart.js"), "utf8");
+    const r = await run(
+      (n) =>
+        n === 1
+          ? toolTurn("edit_file", { path: "src/cart.js", old_string: "a", new_string: "b" })
+          : endTurn("Reported."),
+      { policy: ROSTER.tester.policy, instructions: ROSTER.tester.prompt },
+    );
+    expect(r.events).toContainEqual(expect.objectContaining({ kind: "gate", verdict: "deny" }));
+    expect(r.events).toContainEqual(expect.objectContaining({ kind: "tool_result", isError: true }));
+    expect(await fs.readFile(path.join(root, "src/cart.js"), "utf8")).toBe(before);
   });
 
   it("sends tool errors back to the model so it can recover", async () => {
