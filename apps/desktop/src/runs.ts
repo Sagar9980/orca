@@ -49,6 +49,8 @@ interface StartInput {
   budgetUsd: number;
   /** false: work live in the folder on its current branch instead of in a worktree. */
   worktree: boolean;
+  /** true: a Planner, Builder, Tester and Reviewer instead of a single Builder. */
+  team: boolean;
 }
 
 function parseStart(input: unknown): StartInput {
@@ -66,9 +68,10 @@ function parseStart(input: unknown): StartInput {
     Number.isFinite(i.budgetUsd) &&
     i.budgetUsd > 0 &&
     i.budgetUsd <= 100 &&
-    (i.worktree === undefined || typeof i.worktree === "boolean");
+    (i.worktree === undefined || typeof i.worktree === "boolean") &&
+    (i.team === undefined || typeof i.team === "boolean");
   if (!ok) throw new Error("Invalid run.");
-  return { ...(i as unknown as StartInput), worktree: i.worktree !== false };
+  return { ...(i as unknown as StartInput), worktree: i.worktree !== false, team: i.team === true };
 }
 
 /** The run's events so far, or none if it hasn't started in this app session. */
@@ -248,7 +251,7 @@ export function attachRun(runId: unknown): RunEvent[] {
 
 /** Starts a run unless it is already going; returns its events so far either way. */
 export async function startRun(input: unknown, broadcast: (event: RunEvent) => void): Promise<RunEvent[]> {
-  const { runId, title, folder, branch, budgetUsd, worktree } = parseStart(input);
+  const { runId, title, folder, branch, budgetUsd, worktree, team } = parseStart(input);
   const existing = runs.get(runId);
   if (existing) return existing.events();
   // A run from before a restart is shown as it ended, never started a second time.
@@ -285,6 +288,7 @@ export async function startRun(input: unknown, broadcast: (event: RunEvent) => v
     branch,
     maxUsd: budgetUsd,
     worktree,
+    team,
     ...(FAKE_MODEL ? { client: fakeClient() } : api ? api : signedIn ? { runner: "claude-code" as const } : {}),
     onEvent: (event) => {
       saveEvent(event);

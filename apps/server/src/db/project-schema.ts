@@ -83,6 +83,8 @@ export const run = pgTable(
     budgetCents: integer("budget_cents").notNull(),
     /** false: the run works live in the project folder on its current branch instead of in a worktree. */
     worktree: boolean("worktree").notNull().default(true),
+    /** true: a Planner, Builder, Tester and Reviewer work on the run instead of a single Builder. */
+    team: boolean("team").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: ts("updated_at")
       .defaultNow()

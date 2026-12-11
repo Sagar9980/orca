@@ -11,6 +11,8 @@ export interface DesktopRunInput {
   budgetUsd: number;
   /** false: work live in the folder on its current branch instead of in a worktree. */
   worktree: boolean;
+  /** true: a Planner, Builder, Tester and Reviewer instead of a single Builder. */
+  team: boolean;
 }
 
 /** A finished run's branch, orca/run-<runId>, in the project folder. */

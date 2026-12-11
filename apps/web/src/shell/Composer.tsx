@@ -39,6 +39,31 @@ const chip =
   "inline-flex h-[30px] max-w-full items-center gap-[7px] rounded-[9px] border bg-panel px-2.5 text-[12.5px] text-foreground hover:border-border-strong aria-expanded:border-primary [&_svg]:size-[13px] [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&>svg:last-child:not(:first-child)]:size-2.5 [&>svg:last-child:not(:first-child)]:text-faint";
 const chipText = "min-w-0 truncate";
 
+/** A chip with a checkbox, for the composer's on/off choices. */
+function ToggleChip({ label, on, title, onToggle }: { label: string; on: boolean; title: string; onToggle(): void }) {
+  return (
+    <button
+      className={cn(chip, "[&_svg]:text-primary-foreground")}
+      type="button"
+      role="switch"
+      aria-checked={on}
+      title={title}
+      onClick={onToggle}
+    >
+      <span
+        className={cn(
+          "grid size-[15px] place-items-center rounded-[4px] border border-border-strong [&_svg]:size-[11px]!",
+          on && "border-primary bg-primary",
+        )}
+        aria-hidden="true"
+      >
+        {on && <CheckIcon />}
+      </span>
+      <span className={chipText}>{label}</span>
+    </button>
+  );
+}
+
 /** "What should Orca build?" box. Starting a run creates it on the server and opens its workspace. */
 export function Composer({ projects, project, onSelectProject }: Props) {
   const [draft, setDraft] = useState("");
@@ -47,6 +72,9 @@ export function Composer({ projects, project, onSelectProject }: Props) {
   // Worktree (the default): the agent works in a separate copy on its own orca/run-* branch. Off: it works live in
   // the project folder on the branch the folder is on, and leaves its changes there uncommitted.
   const [worktree, setWorktree] = useState(() => readPref("orca-worktree") !== "off");
+  // Team: a Planner, Builder, Tester and Reviewer take the run on instead of a single Builder. Off by default until
+  // the evals show what a team costs against one Builder.
+  const [team, setTeam] = useState(() => readPref("orca-team") === "on");
   /** The branch the project folder is on now; a run without a worktree works on it. */
   const [current, setCurrent] = useState<string | null>(null);
   const [menu, setMenu] = useState<OpenMenu>(null);
@@ -140,6 +168,7 @@ export function Composer({ projects, project, onSelectProject }: Props) {
         branch: runBranch,
         budgetUsd: DEFAULT_RUN_BUDGET_USD,
         worktree: !inFolder,
+        team: local && team,
       });
       setDraft("");
       navigate(`/p/${project.slug}/r/${run.id}`);
@@ -263,32 +292,34 @@ export function Composer({ projects, project, onSelectProject }: Props) {
             </button>
           )}
           {local && (
-            <button
-              className={cn(chip, "[&_svg]:text-primary-foreground")}
-              type="button"
-              role="switch"
-              aria-checked={worktree}
+            <ToggleChip
+              label="Worktree"
+              on={worktree}
               title={
                 worktree
                   ? "On: the agent works in a separate worktree on its own orca/run-* branch, and your folder isn't touched."
                   : "Off: the agent works live in your folder on its current branch, and leaves the changes uncommitted for you."
               }
-              onClick={() => {
+              onToggle={() => {
                 setWorktree(!worktree);
                 writePref("orca-worktree", worktree ? "off" : "on");
               }}
-            >
-              <span
-                className={cn(
-                  "grid size-[15px] place-items-center rounded-[4px] border border-border-strong [&_svg]:size-[11px]!",
-                  worktree && "border-primary bg-primary",
-                )}
-                aria-hidden="true"
-              >
-                {worktree && <CheckIcon />}
-              </span>
-              <span className={chipText}>Worktree</span>
-            </button>
+            />
+          )}
+          {local && (
+            <ToggleChip
+              label="Team"
+              on={team}
+              title={
+                team
+                  ? "On: a Planner plans the run, then a Builder, Tester and Reviewer work on it, and failed checks go back to the Builder."
+                  : "Off: a single Builder agent does the whole task."
+              }
+              onToggle={() => {
+                setTeam(!team);
+                writePref("orca-team", team ? "off" : "on");
+              }}
+            />
           )}
           <button
             className="ml-auto grid size-[34px] flex-none place-items-center rounded-[10px] bg-primary p-0 text-primary-foreground disabled:bg-border-strong disabled:text-faint disabled:opacity-100 [&_svg]:size-4"

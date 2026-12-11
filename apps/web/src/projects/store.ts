@@ -80,7 +80,7 @@ export async function removeProject(id: string): Promise<void> {
 
 /**
  * Another attempt at a run that failed. The finished run keeps its event log and its branch; the desktop app
- * will not start that same run again, so this is a new run with the same idea, branch, budget and worktree.
+ * will not start that same run again, so this is a new run with the same idea, branch, budget, worktree and team.
  */
 export function rerun(projectId: string, run: RunSummary): Promise<RunSummary> {
   return startRun(projectId, {
@@ -88,6 +88,7 @@ export function rerun(projectId: string, run: RunSummary): Promise<RunSummary> {
     branch: run.branch,
     budgetUsd: run.budgetUsd,
     worktree: run.worktree,
+    team: run.team,
   });
 }
 
