@@ -13,6 +13,9 @@ export interface DesktopRunInput {
   worktree: boolean;
   /** true: a Planner, Builder, Tester and Reviewer instead of a single Builder. */
   team: boolean;
+  /** Claude Code's model and effort, used when the run goes to Claude Code. Its defaults when left out. */
+  claudeModel?: string;
+  effort?: Effort;
 }
 
 /** A finished run's branch, orca/run-<runId>, in the project folder. */
@@ -55,6 +58,18 @@ export interface ClaudeLoginStatus {
   /** "max", "pro", ... */
   plan: string | null;
   detail: string | null;
+  /** Models this login can run, with the effort levels each takes. */
+  models: ClaudeModel[];
+}
+
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+export interface ClaudeModel {
+  id: string;
+  name: string;
+  description: string;
+  efforts: Effort[];
 }
 
 /** What the desktop app's preload script exposes. Absent in a normal browser. */

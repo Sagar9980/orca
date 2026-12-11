@@ -13,7 +13,7 @@ import {
 } from "@orca/shared";
 import fs from "node:fs";
 import path from "node:path";
-import { runClaudeCode, type ClaudeCodeEvent } from "./claudeCode.js";
+import { runClaudeCode, type ClaudeCodeEvent, type Effort } from "./claudeCode.js";
 import { DEFAULT_MODEL } from "./models.js";
 import { runTeam, type AgentResult, type CheckResult, type Phase, type PlanQuestion } from "./orchestrator.js";
 import { decide } from "./policy.js";
@@ -66,6 +66,9 @@ export interface StartRunOptions {
    * Orca's own worker graph on an API key. Defaults to "loop".
    */
   runner?: "loop" | "claude-code";
+  /** Claude Code only: which of its models to run, and how hard it thinks. Its own defaults when left out. */
+  claudeModel?: string;
+  effort?: Effort;
   /**
    * true (the default): work in a git worktree on a new orca/run-* branch and commit there. false: work live in the
    * project folder on its current branch and leave the changes uncommitted for the user to review.
@@ -105,6 +108,8 @@ export function startRun(options: StartRunOptions): RunHandle {
     maxUsd,
     maxTurns = 30,
     runner = "loop",
+    claudeModel,
+    effort,
     worktree = true,
     team = false,
     apiKey,
@@ -330,6 +335,8 @@ export function startRun(options: StartRunOptions): RunHandle {
           signal: stopSignal.signal,
           policy: agent.role.policy,
           instructions: agent.role.prompt,
+          ...(claudeModel ? { model: claudeModel } : {}),
+          ...(effort ? { effort } : {}),
           // Claude Code reports real paths (/private/var on macOS), so compare against the real worktree path.
           onEvent: (event) => onClaudeCodeEvent(fs.realpathSync(ws.root), event),
         });

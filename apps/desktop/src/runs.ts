@@ -51,7 +51,12 @@ interface StartInput {
   worktree: boolean;
   /** true: a Planner, Builder, Tester and Reviewer instead of a single Builder. */
   team: boolean;
+  /** Claude Code's model and effort, when the run uses Claude Code. Its defaults when left out. */
+  claudeModel?: string;
+  effort?: string;
 }
+
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 
 function parseStart(input: unknown): StartInput {
   const i = (input ?? {}) as Record<string, unknown>;
@@ -69,7 +74,9 @@ function parseStart(input: unknown): StartInput {
     i.budgetUsd > 0 &&
     i.budgetUsd <= 100 &&
     (i.worktree === undefined || typeof i.worktree === "boolean") &&
-    (i.team === undefined || typeof i.team === "boolean");
+    (i.team === undefined || typeof i.team === "boolean") &&
+    (i.claudeModel === undefined || (typeof i.claudeModel === "string" && /^[\w.:[\]-]{1,80}$/.test(i.claudeModel))) &&
+    (i.effort === undefined || EFFORT_LEVELS.includes(i.effort as string));
   if (!ok) throw new Error("Invalid run.");
   return { ...(i as unknown as StartInput), worktree: i.worktree !== false, team: i.team === true };
 }
@@ -251,7 +258,7 @@ export function attachRun(runId: unknown): RunEvent[] {
 
 /** Starts a run unless it is already going; returns its events so far either way. */
 export async function startRun(input: unknown, broadcast: (event: RunEvent) => void): Promise<RunEvent[]> {
-  const { runId, title, folder, branch, budgetUsd, worktree, team } = parseStart(input);
+  const { runId, title, folder, branch, budgetUsd, worktree, team, claudeModel, effort } = parseStart(input);
   const existing = runs.get(runId);
   if (existing) return existing.events();
   // A run from before a restart is shown as it ended, never started a second time.
@@ -289,7 +296,17 @@ export async function startRun(input: unknown, broadcast: (event: RunEvent) => v
     maxUsd: budgetUsd,
     worktree,
     team,
-    ...(FAKE_MODEL ? { client: fakeClient() } : api ? api : signedIn ? { runner: "claude-code" as const } : {}),
+    ...(FAKE_MODEL
+      ? { client: fakeClient() }
+      : api
+        ? api
+        : signedIn
+          ? {
+              runner: "claude-code" as const,
+              ...(claudeModel ? { claudeModel } : {}),
+              ...(effort ? { effort: effort as "low" | "medium" | "high" | "xhigh" | "max" } : {}),
+            }
+          : {}),
     onEvent: (event) => {
       saveEvent(event);
       broadcast(event);

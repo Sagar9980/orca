@@ -17,6 +17,7 @@ import { rerun, saveRunStatus, takeStartOnOpen, willStartOnOpen } from "../proje
 import { createDemoSource } from "../run/demoSource";
 import { createDesktopSource } from "../run/desktopSource";
 import { useRun } from "../run/useRun";
+import { claudePick } from "./Composer";
 import { useShell } from "./context";
 
 const STATUS_TEXT: Record<string, string> = {
@@ -50,6 +51,7 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
               budgetUsd: run.budgetUsd,
               worktree: run.worktree !== false,
               team: run.team === true,
+              ...claudePick(),
             },
             setStartError,
           )

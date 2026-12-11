@@ -19,6 +19,20 @@ import { roleText } from "./roster.js";
 // Note: Anthropic's terms don't allow third-party products to use Claude.ai subscriptions for their users without
 // approval; the app labels this as the user's own local login, and an API key is the fallback.
 
+/** How hard Claude Code thinks; models list which levels they take. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+/** A model the signed-in Claude Code can run, as its own model picker lists it. */
+export interface ClaudeModel {
+  /** What to pass as `model`: an alias such as "opus", or a full id. */
+  id: string;
+  name: string;
+  description: string;
+  /** Empty when the model takes no effort setting. */
+  efforts: Effort[];
+}
+
 /** What the app may show about the Claude Code login on this computer. */
 export interface ClaudeLogin {
   signedIn: boolean;
@@ -28,6 +42,8 @@ export interface ClaudeLogin {
   /** "max", "pro", ... when signed in with a Claude plan. */
   plan?: string;
   detail?: string;
+  /** Models this login can run. Empty if Claude Code couldn't list them. */
+  models?: ClaudeModel[];
 }
 
 /** Common install places, for when the app is opened from the Dock and PATH is short. */
@@ -105,7 +121,19 @@ export async function checkClaudeLogin(timeoutMs = 20_000): Promise<ClaudeLogin>
         abort.signal.addEventListener("abort", () => reject(new Error("Claude Code didn't answer in time."))),
       ),
     ]);
-    return describeLogin(account, executable);
+    const login = describeLogin(account, executable);
+    if (!login.signedIn) return login;
+    // Same session, still no prompt: listing models costs nothing either.
+    const models = await session.supportedModels().catch(() => []);
+    return {
+      ...login,
+      models: models.map((m) => ({
+        id: m.value,
+        name: m.displayName,
+        description: m.description,
+        efforts: m.supportsEffort ? (m.supportedEffortLevels ?? [...EFFORTS]) : [],
+      })),
+    };
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     return { signedIn: false, executable, detail };
@@ -206,6 +234,9 @@ export interface ClaudeCodeWorkerOptions {
   policy?: Policy;
   /** The role's own instructions, added after Orca's. */
   instructions?: string;
+  /** A model from `ClaudeLogin.models`; Claude Code's own default when left out. */
+  model?: string;
+  effort?: Effort;
 }
 
 export interface ClaudeCodeResult {
@@ -242,6 +273,8 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
     onEvent,
     policy = decide,
     instructions = "",
+    model,
+    effort,
   } = options;
   const abort = new AbortController();
   signal.addEventListener("abort", () => abort.abort(), { once: true });
@@ -292,6 +325,8 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
       ...baseOptions(findClaudeExecutable(), abort),
       cwd: root,
       maxTurns,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
       permissionMode: "default",
       systemPrompt: {
         type: "preset",
