@@ -109,11 +109,13 @@ function closeOut(
   let seq = lastSeq;
   const at = new Date().toISOString();
   const base = () => ({ runId, seq: ++seq, at });
-  const answered = new Set(events.flatMap((e) => (e.type === "human.responded" ? [e.requestId] : [])));
+  const closed = new Set(
+    events.flatMap((e) => (e.type === "human.responded" || e.type === "human.cancelled" ? [e.requestId] : [])),
+  );
   const out: RunEvent[] = [];
   for (const e of events) {
-    if (e.type === "human.requested" && !answered.has(e.request.id))
-      out.push({ type: "human.responded", ...base(), requestId: e.request.id, response: "no answer (Orca closed)" });
+    if (e.type === "human.requested" && !closed.has(e.request.id))
+      out.push({ type: "human.cancelled", ...base(), requestId: e.request.id });
   }
   for (const e of events) {
     if (e.type === "subagent.spawned")

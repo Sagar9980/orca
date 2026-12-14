@@ -138,7 +138,12 @@ const handlers: { [K in ToolName]: (root: string, input: z.infer<(typeof schemas
  * Runs a shell command in `root` with a timeout, an output limit and no secrets in its environment. `text` is the
  * output plus how it ended; `ok` is true only for exit code 0. Also used by the evals to run a task's check.
  */
-export function runShell(root: string, command: string): Promise<{ text: string; ok: boolean }> {
+export function runShell(
+  root: string,
+  command: string,
+  /** Kills the command when the run stops; the promise still waits for it to close. */
+  signal?: AbortSignal,
+): Promise<{ text: string; ok: boolean }> {
   return new Promise((resolve) => {
     // Its own process group, so bash and everything it starts can be killed together. Node's `timeout` signals
     // only bash, and anything left running keeps the output pipes open, so "close" would never fire.
@@ -150,6 +155,9 @@ export function runShell(root: string, command: string): Promise<{ text: string;
       timedOut = true;
       if (group) killGroup(group);
     }, COMMAND_TIMEOUT_MS);
+    const stop = () => group && killGroup(group);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
 
     let output = "";
     const collect = (chunk: Buffer) => {
@@ -159,22 +167,24 @@ export function runShell(root: string, command: string): Promise<{ text: string;
     child.stderr.on("data", collect);
     // Background processes (a dev server, a watcher) don't outlive the command; otherwise the call never returns.
     child.on("exit", () => group && killGroup(group));
-    child.on("close", (code, signal) => {
+    child.on("close", (code, killedBy) => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
       if (group) untrackGroup(group);
       const cut = output.length >= MAX_OUTPUT_CHARS ? "\n[output truncated]" : "";
       const status = timedOut
         ? `killed after the ${COMMAND_TIMEOUT_MS / 1000} second timeout`
-        : signal
-          ? `killed by ${signal}`
+        : killedBy
+          ? `killed by ${killedBy}`
           : `exit code ${code}`;
       resolve({
         text: `${output.slice(0, MAX_OUTPUT_CHARS)}${cut}\n[${status}]`,
-        ok: !timedOut && !signal && code === 0,
+        ok: !timedOut && !killedBy && code === 0,
       });
     });
     child.on("error", (err) => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
       if (group) untrackGroup(group);
       resolve({ text: `Failed to start: ${err.message}`, ok: false });
     });

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { runTool } from "../src/tools.js";
+import { runShell, runTool } from "../src/tools.js";
 import { testRepo } from "./helpers.js";
 
 let root: string;
@@ -65,6 +65,15 @@ describe("run_command", () => {
     const { content } = await run("run_command", { command: "sleep 30 & echo started" });
     expect(Date.now() - started).toBeLessThan(5000);
     expect(content).toContain("started");
+  });
+
+  it("stops a command when its signal aborts", async () => {
+    const stop = new AbortController();
+    const started = Date.now();
+    const stopped = runShell(root, "sleep 30", stop.signal);
+    setTimeout(() => stop.abort(), 100);
+    expect((await stopped).ok).toBe(false);
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 
   it("doesn't pass the API key or other secrets to commands", async () => {

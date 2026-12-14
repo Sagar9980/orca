@@ -77,6 +77,12 @@ export function applyEvent(state: RunState | undefined, event: RunEvent): RunSta
       }
       break;
     }
+    case "human.cancelled": {
+      const req = state.humanRequests[event.requestId];
+      if (req?.status === "open")
+        next.humanRequests = { ...state.humanRequests, [req.id]: { ...req, status: "cancelled" } };
+      break;
+    }
   }
   return next;
 }

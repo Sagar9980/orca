@@ -29,7 +29,9 @@ export type RunEvent =
     >
   | EventOf<"message.sent", { message: Message }>
   | EventOf<"human.requested", { request: HumanRequest }>
-  | EventOf<"human.responded", { requestId: string; response: string }>;
+  | EventOf<"human.responded", { requestId: string; response: string }>
+  /** The run stopped while the request was open; nobody answered it. */
+  | EventOf<"human.cancelled", { requestId: string }>;
 
 export type RunEventType = RunEvent["type"];
 

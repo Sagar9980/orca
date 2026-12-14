@@ -159,6 +159,7 @@ export function startRun(options: StartRunOptions): RunHandle {
   /** Shows a human request and resolves with the answer, or null when the run stops first. */
   function request(agent: AgentSlot, to: ParticipantId, id: string, show: () => void): Promise<string | null> {
     return new Promise((resolve) => {
+      if (stopped) return resolve(null);
       waiting.set(id, resolve);
       askedBy.set(id, { agent, to });
       show();
@@ -439,6 +440,7 @@ export function startRun(options: StartRunOptions): RunHandle {
         async check(criteria) {
           const results: CheckResult[] = [];
           for (const criterion of criteria) {
+            await waitWhilePaused();
             if (stopped) break;
             const command = criterion.command!;
             let decision = decide(ws.root, "run_command", { command });
@@ -453,10 +455,12 @@ export function startRun(options: StartRunOptions): RunHandle {
               decision = approved
                 ? { verdict: "allow", reason: "" }
                 : { verdict: "deny", reason: "Denied by the human." };
+              await waitWhilePaused();
+              if (stopped) break;
             }
             const ran =
               decision.verdict === "allow"
-                ? await runShell(ws.root, command)
+                ? await runShell(ws.root, command, stopSignal.signal)
                 : { ok: false, text: `Not run: ${decision.reason}` };
             results.push({ criterion, ok: ran.ok, output: ran.text });
             message(
@@ -578,7 +582,10 @@ export function startRun(options: StartRunOptions): RunHandle {
     stop() {
       stopped = true;
       stopSignal.abort();
-      for (const [, answer] of waiting) answer(null);
+      for (const [requestId, answer] of waiting) {
+        emit("human.cancelled", { requestId });
+        answer(null);
+      }
       waiting.clear();
       askedBy.clear();
       nudge();
