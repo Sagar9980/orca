@@ -218,6 +218,8 @@ export function startRun(options: StartRunOptions): RunHandle {
 
   /** What the whole run has spent so far, across its agents. */
   let spentUsd = 0;
+  /** Tokens per worker so far, so an agent that runs again in a fix round adds to its count. */
+  const workerTokens = new Map<string, number>();
 
   /** Adds an agent's card and its worker to the run. */
   function spawnAgent(agent: AgentSlot, mission: string) {
@@ -256,7 +258,8 @@ export function startRun(options: StartRunOptions): RunHandle {
   ): Promise<AgentResult> {
     const worker = agent.worker;
     const spentBefore = spentUsd;
-    let tokens = 0;
+    const tokensBefore = workerTokens.get(worker) ?? 0;
+    let tokens = tokensBefore;
     let turnText = "";
     let lastText = "";
 
@@ -272,6 +275,7 @@ export function startRun(options: StartRunOptions): RunHandle {
           }
           turnText = "";
           tokens += event.usage.input + event.usage.cacheRead + event.usage.cacheWrite + event.usage.output;
+          workerTokens.set(worker, tokens);
           spentUsd = spentBefore + event.spentUsd;
           emit("run.spend", { spentUsd });
           emit("subagent.updated", { subAgentId: worker, patch: { tokens } });
@@ -317,7 +321,10 @@ export function startRun(options: StartRunOptions): RunHandle {
             );
           break;
         case "tokens":
-          emit("subagent.updated", { subAgentId: worker, patch: { tokens: event.tokens } });
+          // Claude Code counts from 0 in each session.
+          tokens = tokensBefore + event.tokens;
+          workerTokens.set(worker, tokens);
+          emit("subagent.updated", { subAgentId: worker, patch: { tokens } });
           break;
       }
     }
@@ -390,7 +397,8 @@ export function startRun(options: StartRunOptions): RunHandle {
     const spawned = new Set([planner.id]);
     /** Agents that have run once, so a fix round can say it is going again. */
     const ran = new Set<string>();
-    let steps: PlanStep[] = (Object.keys(PHASE_LABELS) as Phase[]).map((id) => ({
+    // Only the steps run.started showed; the rest come from the plan.
+    let steps: PlanStep[] = (["plan", "report"] as const).map((id) => ({
       id,
       label: PHASE_LABELS[id],
       status: id === "plan" ? "active" : "pending",
@@ -463,7 +471,9 @@ export function startRun(options: StartRunOptions): RunHandle {
         },
         planned(phases, summary) {
           if (summary) emit("agent.updated", { agentId: planner.id, patch: { summary } });
-          steps = phases.map((id) => steps.find((s) => s.id === id)!);
+          steps = phases.map(
+            (id) => steps.find((s) => s.id === id) ?? { id, label: PHASE_LABELS[id], status: "pending" as const },
+          );
           emit("run.plan_updated", { plan: steps });
         },
         progress(phase, state) {
