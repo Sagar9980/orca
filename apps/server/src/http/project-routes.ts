@@ -57,6 +57,7 @@ const createRun = z.object({
   branch: branchName,
   budgetUsd: z.number().refine((n) => (RUN_BUDGET_CHOICES_USD as readonly number[]).includes(n), "Pick one of the spend limits."),
   worktree: z.boolean().default(true),
+  team: z.boolean().default(false),
 });
 
 const updateRun = z.object({
@@ -145,6 +146,7 @@ const toRunSummary = (r: typeof run.$inferSelect): RunSummary => ({
   branch: r.branch,
   budgetUsd: r.budgetCents / 100,
   worktree: r.worktree,
+  team: r.team,
   createdAt: r.createdAt.toISOString(),
 });
 
@@ -295,6 +297,7 @@ export async function projectRoutes(app: FastifyInstance) {
         branch: parsed.data.branch,
         budgetCents: Math.round(parsed.data.budgetUsd * 100),
         worktree: parsed.data.worktree,
+        team: parsed.data.team,
       })
       .returning();
     await db.update(project).set({ lastOpenedAt: new Date() }).where(eq(project.id, owned.id));

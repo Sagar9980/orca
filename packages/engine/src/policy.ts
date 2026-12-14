@@ -88,6 +88,9 @@ function outsidePath(root: string, command: string): string | null {
   return null;
 }
 
+/** Decides one tool call. `decide` is the base policy; roles in roster.ts wrap it with their own rules. */
+export type Policy = (root: string, name: string, input: unknown) => Decision;
+
 export function decide(root: string, name: string, input: unknown): Decision {
   const args = (input ?? {}) as Record<string, unknown>;
   switch (name) {

@@ -118,7 +118,8 @@ export interface HumanRequest {
   options?: string[];
   /** The option Orca recommends, so the human can just confirm. */
   recommended?: string;
-  status: "open" | "resolved";
+  /** "cancelled": the run stopped before the human answered. */
+  status: "open" | "resolved" | "cancelled";
   response?: string;
   at: string;
 }

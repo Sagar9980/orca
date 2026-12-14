@@ -1,0 +1,1 @@
+ALTER TABLE "run" ADD COLUMN "team" boolean DEFAULT false NOT NULL;
