@@ -186,7 +186,8 @@ async function runTeamHere() {
   const names = new Map<string, string>();
   const name = (id: string) => names.get(id) ?? names.get(id.split(".")[0]!) ?? id;
   let lastActivity = "";
-  const questions: Promise<void>[] = [];
+  /** readline answers one question at a time, so each waits for the one before it. */
+  let questions = Promise.resolve();
 
   if (runner === "claude-code") {
     const login = await checkClaudeLogin();
@@ -254,22 +255,20 @@ async function runTeamHere() {
         }
         case "human.requested": {
           const { id, type, prompt, options, recommended } = event.request;
-          questions.push(
-            (async () => {
-              let response: string;
-              if (type === "decision") {
-                const choices = options?.length ? ` [${options.join(" / ")}]` : "";
-                const reply = await rl
-                  .question(`\n? ${prompt}${choices} (${recommended ?? "no default"}) `)
-                  .catch(() => "");
-                response = reply.trim() || recommended || "";
-              } else {
-                const reply = await rl.question(`\n? ${prompt}\n  Allow? [y/N] `).catch(() => "");
-                response = /^y(es)?$/i.test(reply.trim()) ? "Approved" : "Declined";
-              }
-              handle.send({ type: "human.respond", runId, requestId: id, response });
-            })(),
-          );
+          questions = questions.then(async () => {
+            let response: string;
+            if (type === "decision") {
+              const choices = options?.length ? ` [${options.join(" / ")}]` : "";
+              const reply = await rl
+                .question(`\n? ${prompt}${choices} (${recommended ?? "no default"}) `)
+                .catch(() => "");
+              response = reply.trim() || recommended || "";
+            } else {
+              const reply = await rl.question(`\n? ${prompt}\n  Allow? [y/N] `).catch(() => "");
+              response = /^y(es)?$/i.test(reply.trim()) ? "Approved" : "Declined";
+            }
+            handle.send({ type: "human.respond", runId, requestId: id, response });
+          });
           break;
         }
         case "run.finished":
@@ -279,7 +278,7 @@ async function runTeamHere() {
     },
   });
   await handle.done;
-  await Promise.all(questions);
+  await questions;
   rl.close();
   const state = replay(events)!;
   // Claude Code doesn't report spend through the run; on a Claude plan nothing is billed per token.
