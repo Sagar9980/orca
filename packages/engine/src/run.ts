@@ -416,12 +416,12 @@ export function startRun(options: StartRunOptions): RunHandle {
           if (stopped) return { ok: false, summary: "Stopped." };
           // Each agent gets what's left of the run's budget, capped by its role's share, so one can't use it all.
           const cap = Math.min(maxUsd - spentUsd, maxUsd * agent.role.budgetShare);
-          if (runner !== "claude-code" && cap < MIN_AGENT_USD)
-            return {
-              ok: false,
-              skipped: true,
-              summary: `The budget ran out before the ${agent.role.name} could start: spent $${spentUsd.toFixed(4)} of $${maxUsd}.`,
-            };
+          if (runner !== "claude-code" && cap < MIN_AGENT_USD) {
+            const summary = `The budget ran out before the ${agent.role.name} could start: spent $${spentUsd.toFixed(4)} of $${maxUsd}.`;
+            // The Planner's card is up before it runs; a card that is up always gets an end.
+            if (spawned.has(agent.id)) finishAgent(agent, false, summary);
+            return { ok: false, skipped: true, summary };
+          }
           if (!spawned.has(agent.id)) {
             spawned.add(agent.id);
             spawnAgent(agent, mission);
@@ -557,7 +557,11 @@ export function startRun(options: StartRunOptions): RunHandle {
             emit("run.updated", { patch: { workBranch: null } });
             return "No changes.";
           },
-          (err) => `Couldn't save the branch: ${errorText(err)}`,
+          (err) => {
+            // The work may still be in the worktree, but the run didn't end the way it reports.
+            ok = false;
+            return `Couldn't save the branch: ${errorText(err)}`;
+          },
         );
     const summary = `${said} ${kept}`.trim();
     if (!team) {

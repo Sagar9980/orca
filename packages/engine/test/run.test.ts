@@ -158,6 +158,9 @@ describe("startRun", () => {
     const { state } = await fakeRun("t2", answerAll("Approved"), undefined, { team: true, maxUsd: 0.01 });
     expect(state.run.status).toBe("failed");
     expect(state.run.summary).toMatch(/^The budget ran out before the Planner could start/);
+    // The Planner's card was up before the budget check, so it ends too.
+    expect(state.agents.planner?.status).toBe("issue");
+    expect(state.subAgents["planner.worker"]?.state).toBe("issue");
     expect(state.run.workBranch).toBeNull();
   });
 });
