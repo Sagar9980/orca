@@ -10,13 +10,15 @@ import {
   type LangGraphRunnableConfig,
 } from "@langchain/langgraph";
 import { grokClient, type GrokClient } from "./grok.js";
+import { openaiClient, type OpenAIClient } from "./openai.js";
 import { costUsd, DEFAULT_MODEL, modelInfo, type Usage } from "./models.js";
 import { decide, type Decision } from "./policy.js";
 import { runTool, toolDefinitions } from "./tools.js";
 
 // The worker loop: model -> gate -> tools -> model ... until the model stops calling tools or a limit is hit.
 // Claude goes through @anthropic-ai/sdk directly, so thinking blocks go back unchanged (plan.md, section 5).
-// Grok goes through xAI chat completions; the reply is turned into the same blocks the rest of the loop stores.
+// Grok goes through xAI chat completions and OpenAI through its Responses API; either reply is turned into the same
+// blocks the rest of the loop stores.
 
 export type { Usage };
 
@@ -70,12 +72,14 @@ export interface WorkerOptions {
   commits?: boolean;
   /**
    * The user's key for whichever provider `model` uses. Anthropic falls back to ANTHROPIC_API_KEY, Grok to
-   * GROK_API_KEY. Ignored when `client` or `grok` is passed.
+   * GROK_API_KEY, OpenAI to OPENAI_API_KEY. Ignored when `client`, `grok` or `openai` is passed.
    */
   apiKey?: string;
   client?: Anthropic;
   /** Scripted Grok replies in tests. A priced Grok model uses this instead of `client`. */
   grok?: GrokClient;
+  /** Scripted OpenAI replies in tests. A priced OpenAI model uses this instead of `client`. */
+  openai?: OpenAIClient;
   /** One of `MODELS` in models.ts. Defaults to Haiku while developing. */
   model?: string;
   maxTurns?: number;
@@ -114,12 +118,19 @@ export function buildWorker({
   apiKey,
   client,
   grok,
+  openai,
   checkpointer = new MemorySaver(),
 }: WorkerOptions) {
   // Throws for a model without known prices, since its budget couldn't be enforced.
   const info = modelInfo(model);
   const anthropic = info.provider === "anthropic" ? (client ?? new Anthropic({ apiKey, maxRetries })) : undefined;
-  const grokApi = info.provider === "grok" ? (grok ?? grokClient({ apiKey, maxRetries })) : undefined;
+  // Grok and OpenAI take the same call and give back the same blocks, so the loop treats them alike.
+  const otherApi: GrokClient | OpenAIClient | undefined =
+    info.provider === "grok"
+      ? (grok ?? grokClient({ apiKey, maxRetries }))
+      : info.provider === "openai"
+        ? (openai ?? openaiClient({ apiKey, maxRetries }))
+        : undefined;
   // NaN or a negative cap would make the limit checks below never fire, so the run would ignore its limits.
   if (!Number.isFinite(maxUsd) || maxUsd <= 0) throw new Error(`maxUsd must be a positive number, got ${maxUsd}`);
   if (!Number.isInteger(maxTurns) || maxTurns <= 0)
@@ -128,8 +139,8 @@ export function buildWorker({
   const system = commits ? SYSTEM_PROMPT + COMMIT_PROMPT : SYSTEM_PROMPT;
 
   async function callModel(state: WorkerStateType, config: LangGraphRunnableConfig) {
-    const reply = grokApi
-      ? await grokApi.complete({
+    const reply = otherApi
+      ? await otherApi.complete({
           model,
           system,
           messages: state.messages,

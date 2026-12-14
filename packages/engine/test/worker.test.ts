@@ -3,6 +3,7 @@ import path from "node:path";
 import { Command } from "@langchain/langgraph";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { GrokClient } from "../src/grok.js";
+import type { OpenAIClient } from "../src/openai.js";
 import { buildWorker, type WorkerEvent } from "../src/worker.js";
 import { endTurn, exists, scriptedClient, testRepo, toolTurn, usage } from "./helpers.js";
 
@@ -170,6 +171,48 @@ describe("recovery", () => {
     const over = await run(() => endTurn(), { model: "grok-4.7", grok: priced, maxUsd: 0.1 });
     expect(over.state.limit).toBe("budget");
     expect(over.events.some((e) => e.kind === "tool_result")).toBe(false);
+  });
+
+  it("runs a priced OpenAI model through the same tools, and stops it at its budget", async () => {
+    let turn = 0;
+    const openai: OpenAIClient = {
+      async complete({ messages }) {
+        turn++;
+        if (turn === 1) {
+          return {
+            content: [
+              { type: "redacted_thinking", data: '{"type":"reasoning","encrypted_content":"enc"}' },
+              { type: "tool_use", id: "r", name: "read_file", input: { path: "package.json" } },
+            ],
+            stopReason: "tool_use",
+            usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 },
+          };
+        }
+        // The reasoning goes back with the next request, unchanged.
+        expect(JSON.stringify(messages)).toContain("redacted_thinking");
+        return {
+          content: [{ type: "text", text: "Done." }],
+          stopReason: "end_turn",
+          usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 },
+        };
+      },
+    };
+    const r = await run(() => endTurn(), { model: "gpt-6.2-sol", openai });
+    expect(r.events).toContainEqual(expect.objectContaining({ kind: "tool_result", id: "r", isError: false }));
+    expect(r.state.stopReason).toBe("end_turn");
+
+    // 100k uncached input tokens at $2 / million is $0.20, over a $0.10 cap.
+    const priced: OpenAIClient = {
+      async complete() {
+        return {
+          content: [{ type: "tool_use", id: "r", name: "read_file", input: { path: "package.json" } }],
+          stopReason: "tool_use",
+          usage: { input: 100_000, output: 0, cacheRead: 0, cacheWrite: 0 },
+        };
+      },
+    };
+    const over = await run(() => endTurn(), { model: "gpt-6.2-sol", openai: priced, maxUsd: 0.1 });
+    expect(over.state.limit).toBe("budget");
   });
 
   it("sends tool errors back to the model so it can recover", async () => {

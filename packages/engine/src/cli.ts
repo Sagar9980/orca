@@ -48,7 +48,7 @@ try {
   console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 }
-const keyName = provider === "grok" ? "GROK_API_KEY" : "ANTHROPIC_API_KEY";
+const keyName = provider === "grok" ? "GROK_API_KEY" : provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
 if (!process.env[keyName]) {
   console.error(`Set ${keyName} in packages/engine/.env (see .env.example).`);
   process.exit(1);

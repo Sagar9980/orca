@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { Command } from "@langchain/langgraph";
 import { GrokApiError } from "./grok.js";
+import { OpenAIApiError } from "./openai.js";
 import type { Usage } from "./models.js";
 import { runShell } from "./tools.js";
 import { buildWorker, type ApprovalAnswer, type ApprovalRequest, type WorkerEvent } from "./worker.js";
@@ -126,8 +127,10 @@ export async function runTask(task: EvalTask, attempt: number, options: EvalOpti
     }
   } catch (err) {
     // A bad key fails every task the same way, so it stops the whole eval. Other API errors fail only this task.
-    const api = err instanceof Anthropic.APIError || err instanceof GrokApiError;
-    const auth = err instanceof Anthropic.AuthenticationError || (err instanceof GrokApiError && err.auth);
+    const api = err instanceof Anthropic.APIError || err instanceof GrokApiError || err instanceof OpenAIApiError;
+    const auth =
+      err instanceof Anthropic.AuthenticationError ||
+      ((err instanceof GrokApiError || err instanceof OpenAIApiError) && err.auth);
     if (!api || auth) {
       await fs.rm(repo, { recursive: true, force: true });
       throw err;
