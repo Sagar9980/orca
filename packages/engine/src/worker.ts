@@ -11,7 +11,8 @@ import {
 } from "@langchain/langgraph";
 import { grokClient, type GrokClient } from "./grok.js";
 import { costUsd, DEFAULT_MODEL, modelInfo, type Usage } from "./models.js";
-import { decide, type Decision } from "./policy.js";
+import { decide, type Decision, type Policy } from "./policy.js";
+import { roleText } from "./roster.js";
 import { runTool, toolDefinitions } from "./tools.js";
 
 // The worker loop: model -> gate -> tools -> model ... until the model stops calling tools or a limit is hit.
@@ -89,6 +90,10 @@ export interface WorkerOptions {
   maxRepeats?: number;
   /** Keeps state between `interrupt()` and resume. Pass `thread_id` in the config when invoking. */
   checkpointer?: BaseCheckpointSaver;
+  /** The gate's policy; a role's from roster.ts. Defaults to the base policy. */
+  policy?: Policy;
+  /** The role's own instructions, added to the system prompt. */
+  instructions?: string;
 }
 
 const SYSTEM_PROMPT = `You are a software engineer working in a project folder through tools.
@@ -115,6 +120,8 @@ export function buildWorker({
   client,
   grok,
   checkpointer = new MemorySaver(),
+  policy = decide,
+  instructions = "",
 }: WorkerOptions) {
   // Throws for a model without known prices, since its budget couldn't be enforced.
   const info = modelInfo(model);
@@ -125,7 +132,7 @@ export function buildWorker({
   if (!Number.isInteger(maxTurns) || maxTurns <= 0)
     throw new Error(`maxTurns must be a positive integer, got ${maxTurns}`);
 
-  const system = commits ? SYSTEM_PROMPT + COMMIT_PROMPT : SYSTEM_PROMPT;
+  const system = (commits ? SYSTEM_PROMPT + COMMIT_PROMPT : SYSTEM_PROMPT) + roleText(instructions);
 
   async function callModel(state: WorkerStateType, config: LangGraphRunnableConfig) {
     const reply = grokApi
@@ -224,7 +231,7 @@ export function buildWorker({
    */
   function gate(state: WorkerStateType, config: LangGraphRunnableConfig) {
     const calls = toolCalls(state.messages[state.messages.length - 1]);
-    const decisions = new Map<string, Decision>(calls.map((c) => [c.id, decide(root, c.name, c.input)]));
+    const decisions = new Map<string, Decision>(calls.map((c) => [c.id, policy(root, c.name, c.input)]));
 
     const asks = calls.filter((c) => decisions.get(c.id)!.verdict === "ask");
     const answers: ApprovalAnswer = asks.length

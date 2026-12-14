@@ -17,6 +17,7 @@ import { rerun, saveRunStatus, takeStartOnOpen, willStartOnOpen } from "../proje
 import { createDemoSource } from "../run/demoSource";
 import { createDesktopSource } from "../run/desktopSource";
 import { useRun } from "../run/useRun";
+import { claudePick } from "./Composer";
 import { useShell } from "./context";
 
 const STATUS_TEXT: Record<string, string> = {
@@ -49,6 +50,8 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
               branch: run.branch,
               budgetUsd: run.budgetUsd,
               worktree: run.worktree !== false,
+              team: run.team === true,
+              ...claudePick(),
             },
             setStartError,
           )
@@ -217,18 +220,25 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
               <p>{state?.run.summary ?? "Starting…"}</p>
             ) : (
               <>
+                {run.team && (
+                  <p>
+                    A team will take this on: a Planner plans it, then a Builder makes the change, a Tester checks it
+                    and a Reviewer reads it. Orca runs the plan's checks and sends failures back to the Builder.
+                  </p>
+                )}
                 {run.worktree === false ? (
                   <p>
-                    A Builder agent will work live in your {project.name} folder on <b>{run.branch}</b>, without a
-                    worktree. You'll see its changes as it makes them, and they're left uncommitted for you to review.
-                    It edits files and runs commands on its own, asks you before installing packages, going online or
-                    reading .env files.
+                    {run.team ? "The team" : "A Builder agent"} will work live in your {project.name} folder on{" "}
+                    <b>{run.branch}</b>, without a worktree. You'll see its changes as it makes them, and they're left
+                    uncommitted for you to review. It edits files and runs commands on its own, asks you before
+                    installing packages, going online or reading .env files.
                   </p>
                 ) : (
                   <p>
-                    A Builder agent will work on {project.name} in a worktree on its own <b>orca/run-*</b> branch, made
-                    from <b>{run.branch}</b>. Your folder isn't touched. It edits files and runs commands on its own,
-                    asks you before installing packages, going online or reading .env files.
+                    {run.team ? "The team" : "A Builder agent"} will work on {project.name} in a worktree on its own{" "}
+                    <b>orca/run-*</b> branch, made from <b>{run.branch}</b>. Your folder isn't touched. It edits files
+                    and runs commands on its own, asks you before installing packages, going online or reading .env
+                    files.
                   </p>
                 )}
                 {changes > 0 && run.worktree !== false && (

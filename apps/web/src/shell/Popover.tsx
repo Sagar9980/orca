@@ -16,6 +16,9 @@ const EDGE = 12;
 /** A small floating panel under (or above) its anchor. Closes on Escape or a click outside. */
 export function Popover({ anchor, onClose, label, children }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  // The latest onClose, read when an event fires, so a new callback each render doesn't redo the setup below.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -45,12 +48,12 @@ export function Popover({ anchor, onClose, label, children }: Props) {
     const anchorEl = anchor.current;
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
-      if (!ref.current?.contains(t) && !anchorEl?.contains(t)) onClose();
+      if (!ref.current?.contains(t) && !anchorEl?.contains(t)) closeRef.current();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
-      onClose();
+      closeRef.current();
       anchorEl?.focus();
     };
     document.addEventListener("pointerdown", onDown);
@@ -61,7 +64,7 @@ export function Popover({ anchor, onClose, label, children }: Props) {
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, [anchor, onClose]);
+  }, [anchor]);
 
   return createPortal(
     <div

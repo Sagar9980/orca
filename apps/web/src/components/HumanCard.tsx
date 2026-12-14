@@ -102,7 +102,7 @@ function Answer({ request, onRespond }: { request: HumanRequest; onRespond: Prop
     );
   }
 
-  if (request.type === "information") {
+  if (request.type === "information" || request.type === "decision") {
     return (
       <form
         data-answer

@@ -120,11 +120,18 @@ app alongside the CLI, which stays as a quick way to debug the engine on its own
 
 ### Phase E: The orchestrator
 
-- [ ] Analyze and plan nodes: structured output with steps, agents, acceptance criteria and questions.
-- [ ] Agent roster as config: Builder, Tester, Reviewer first.
-- [ ] `Send` starts workers from the plan. Reducers merge their results.
-- [ ] Verify against the acceptance criteria, send failures back to the Builder, stop at the retry limit.
-- [ ] Run-level budget across all workers.
+Plan and progress: [orchestrator.md](orchestrator.md).
+
+- [x] Analyze and plan: a read-only Planner replies with agents, acceptance criteria and questions as JSON.
+- [x] Agent roster as config: Planner, Builder, Tester, Reviewer (`src/roster.ts`).
+- [x] Workers start from the plan, one after another in the run's worktree (`src/orchestrator.ts`). `Send` and
+      parallel workers wait for Phase F.
+- [x] Verify against the acceptance criteria, send failures back to the Builder, stop at the retry limit.
+- [x] Run-level budget across all workers.
+- [x] `fix --team` on the CLI (`--fake`, `--runner claude-code`), checked with one real run.
+- [x] A Team box in the desktop app's composer, checked end to end with a fake team run.
+- [x] A single-vs-team eval baseline (`eval --team`, `--runner claude-code`): both 7/7, the team at 2.4x the
+      tokens, so one agent stays the default.
 
 **Done when:** a one-line idea produces a plan, a Builder and a Tester, a fix loop and a report, with no second prompt.
 
