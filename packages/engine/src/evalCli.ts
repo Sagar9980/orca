@@ -51,7 +51,9 @@ const fail = (message: string): never => {
 };
 let keyName = "ANTHROPIC_API_KEY";
 try {
-  if (modelInfo(model).provider === "grok") keyName = "GROK_API_KEY";
+  const provider = modelInfo(model).provider;
+  if (provider === "grok") keyName = "GROK_API_KEY";
+  if (provider === "openai") keyName = "OPENAI_API_KEY";
 } catch (err) {
   fail((err as Error).message);
 }

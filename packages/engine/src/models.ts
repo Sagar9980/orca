@@ -3,7 +3,7 @@
 
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
-export type ModelProvider = "anthropic" | "grok";
+export type ModelProvider = "anthropic" | "grok" | "openai";
 
 interface ModelInfo {
   /** Which API `buildWorker` calls. */
@@ -35,6 +35,24 @@ const grok = (
   fallbacks: false,
 });
 
+/**
+ * OpenAI models, from the published Standard-tier rates. Cached input has no write charge. Long context starts above
+ * 272k input tokens, for the models that list long-context rates.
+ */
+const openai = (
+  input: number,
+  output: number,
+  cacheRead: number,
+  long?: { input: number; output: number; cacheRead: number },
+): ModelInfo => ({
+  provider: "openai",
+  input,
+  output,
+  cacheRead,
+  ...(long ? { longPromptOver: 272_000, longPrompt: long } : {}),
+  fallbacks: false,
+});
+
 const grok47 = grok(2, 6, 0.5, { input: 4, output: 12, cacheRead: 1 });
 const grok45 = grok(2, 6, 0.3, { input: 4, output: 12, cacheRead: 0.6 });
 const grok43 = grok(1.25, 2.5, 0.2, { input: 2.5, output: 5, cacheRead: 0.4 });
@@ -58,6 +76,20 @@ export const MODELS: Record<string, ModelInfo> = {
   "grok-4.20-multi-agent-0309": grok43,
   "grok-4.20-0309-reasoning": grok43,
   "grok-4.20-0309-non-reasoning": grok43,
+  "gpt-6.2-astra": openai(8, 40, 0.4, { input: 16, output: 60, cacheRead: 0.8 }),
+  "gpt-6.2-sol": openai(2, 10, 0.1, { input: 4, output: 15, cacheRead: 0.2 }),
+  "gpt-6.1-sol": openai(2, 10, 0.1, { input: 4, output: 15, cacheRead: 0.2 }),
+  "gpt-6.1-terra": openai(1, 5, 0.05, { input: 2, output: 7.5, cacheRead: 0.1 }),
+  "gpt-6-astra": openai(10, 50, 1, { input: 20, output: 75, cacheRead: 2 }),
+  "gpt-6-sol": openai(2, 10, 0.2, { input: 4, output: 15, cacheRead: 0.4 }),
+  "gpt-6-luna": openai(0.1, 0.5, 0.01, { input: 0.2, output: 0.75, cacheRead: 0.02 }),
+  "gpt-5.6-sol": openai(5, 30, 0.5, { input: 10, output: 45, cacheRead: 1 }),
+  "gpt-5.6-terra": openai(2, 12, 0.2, { input: 4, output: 18, cacheRead: 0.4 }),
+  "gpt-5.6-luna": openai(0.2, 1.2, 0.02, { input: 0.4, output: 1.8, cacheRead: 0.04 }),
+  "gpt-5.5": openai(5, 30, 0.5, { input: 10, output: 45, cacheRead: 1 }),
+  "gpt-5.4": openai(2.5, 15, 0.25, { input: 5, output: 22.5, cacheRead: 0.5 }),
+  "gpt-5.4-mini": openai(0.75, 4.5, 0.075),
+  "gpt-5.4-nano": openai(0.2, 1.25, 0.02),
 };
 
 /** Cheap enough to test with freely. Use Opus for real tasks and quality checks. */

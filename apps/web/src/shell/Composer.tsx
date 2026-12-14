@@ -23,6 +23,7 @@ type OpenMenu = "project" | "branch" | "model" | null;
 const MODEL_PROVIDERS = [
   { id: "anthropic", label: "Anthropic" },
   { id: "grok", label: "Grok" },
+  { id: "openai", label: "OpenAI" },
 ] as const;
 
 interface ModelGroup {
