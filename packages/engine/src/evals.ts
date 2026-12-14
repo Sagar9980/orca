@@ -217,6 +217,9 @@ export async function runTaskAsRun(task: EvalTask, attempt: number, options: Run
 
   const state = replay(events)!;
   const done = state.run.status === "done";
+  // Fails every task the same way, so it stops the whole eval, as in `runTask`.
+  if (!done && /API key was rejected|not signed in|not logged in|\/login\b/i.test(state.run.summary ?? ""))
+    throw new Error(state.run.summary ?? "");
   // Orca's loop reports spend once per turn; Claude Code reports none, so its turns are counted by its replies.
   const spends = events.filter((e) => e.type === "run.spend").length;
   const replies = state.messages.filter((m) => m.kind === "reply" && m.from.endsWith(".worker")).length;

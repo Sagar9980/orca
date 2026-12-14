@@ -119,7 +119,9 @@ for (const task of tasks) {
     ).catch((err) =>
       err instanceof Anthropic.AuthenticationError
         ? fail("\n\nThe API key was rejected. Check packages/engine/.env.")
-        : Promise.reject(err),
+        : single
+          ? Promise.reject(err)
+          : fail(`\n\n${(err as Error).message}`),
     );
     results.push(result);
     await fs.writeFile(
