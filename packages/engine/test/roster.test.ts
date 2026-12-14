@@ -1,8 +1,10 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { decideClaudeTool } from "../src/claudeCode.js";
 import { decide } from "../src/policy.js";
 import { isTestFile, readOnlyCommand, ROSTER } from "../src/roster.js";
-import { FIXTURE } from "./helpers.js";
+import { FIXTURE, testRepo } from "./helpers.js";
 
 const { builder, tester, reviewer } = ROSTER;
 const edit = (path: string) => ({ path, old_string: "a", new_string: "b" });
@@ -11,6 +13,13 @@ describe("roster", () => {
   it("leaves the Builder on the base policy", () => {
     expect(builder.policy).toBe(decide);
     expect(builder.prompt).toBe("");
+  });
+
+  it("denies the Tester a test-named link to a source file", async () => {
+    const repo = await testRepo();
+    await fs.symlink(path.join(repo, "src/cart.js"), path.join(repo, "test/alias.test.js"));
+    expect(tester.policy(repo, "edit_file", edit("test/alias.test.js")).verdict).toBe("deny");
+    expect(tester.policy(repo, "edit_file", edit("test/cart.test.js")).verdict).toBe("allow");
   });
 
   it.each(["test/cart.test.js", "src/cart.test.ts", "tests/test_cart.py", "pkg/cart_test.go", "__tests__/a.js"])(
@@ -68,6 +77,10 @@ describe("roster", () => {
     "tree -o out.txt",
     "git diff --output=src/x.js",
     "uniq a.txt src/x.js",
+    "rg --pre ./run.sh total",
+    "git grep -O total",
+    "find . -fls out.txt",
+    "file -C -m magic",
   ])("denies the Reviewer %s", (command) => {
     expect(reviewer.policy(FIXTURE, "run_command", { command }).verdict).toBe("deny");
   });

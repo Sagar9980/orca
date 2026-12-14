@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { decide, type Decision, type Policy } from "./policy.js";
 
@@ -35,9 +36,16 @@ export function readOnlyCommand(command: string): boolean {
   // `2>&1` and `>/dev/null` write nothing; any other redirect could.
   const rest = command.replace(/\d?>&\d|\d?>\s*\/dev\/null/g, "");
   if (/>|\btee\b|\$\(|`/.test(rest)) return false;
-  if (/\bfind\b[^|;&]*\s-(delete|exec|execdir|ok|fprint\w*)\b/.test(rest)) return false;
-  // Flags that write a file: `sort -o`, `tree -o`, `git diff --output`, and uniq's second file argument.
-  if (/--output\b|\b(sort|tree)\b[^|;&\n]*\s-o|\buniq(\s+-\S+)*\s+[^-\s|;&]\S*\s+[^-\s|;&]/.test(rest)) return false;
+  if (/\bfind\b[^|;&]*\s-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(rest)) return false;
+  // Flags that write a file (`sort -o`, `tree -o`, `--output`, `file -C`, uniq's second file argument) or run another
+  // program (`rg --pre`, `git grep -O`).
+  if (
+    /--output\b|--pre\b|--open-files-in-pager|\b(sort|tree)\b[^|;&\n]*\s-o|\bgit\s+grep\b[^|;&\n]*\s-O|\bfile\b[^|;&\n]*\s-C\b/.test(
+      rest,
+    ) ||
+    /\buniq(\s+-\S+)*\s+[^-\s|;&]\S*\s+[^-\s|;&]/.test(rest)
+  )
+    return false;
   return rest
     .split(/&&|\|\||[|;&\n]/)
     .map((part) => part.trim())
@@ -47,6 +55,22 @@ export function readOnlyCommand(command: string): boolean {
 /** A tool's path relative to the project, as the role rules compare it. */
 function relPath(root: string, p: string): string {
   return path.normalize(path.isAbsolute(p) ? path.relative(root, p) : p);
+}
+
+/** Where a path really points, relative to the real project: a symlink counts as its target. */
+function realRelPath(root: string, rel: string): string {
+  try {
+    const realRoot = fs.realpathSync(root);
+    let existing = path.resolve(realRoot, rel);
+    const rest: string[] = [];
+    while (!fs.existsSync(existing) && existing !== path.dirname(existing)) {
+      rest.unshift(path.basename(existing));
+      existing = path.dirname(existing);
+    }
+    return path.relative(realRoot, path.join(fs.realpathSync(existing), ...rest));
+  } catch {
+    return rel;
+  }
 }
 
 /** A read-only policy: no edits, and only commands that can't change anything. */
@@ -102,7 +126,8 @@ code is wrong, say what is wrong instead of fixing it.`,
   policy(root, name, input): Decision {
     if (name === "edit_file") {
       const rel = relPath(root, String((input as { path?: unknown } | null)?.path ?? ""));
-      if (!isTestFile(rel))
+      // A test-named symlink to a source file would let the Tester edit the code itself.
+      if (!isTestFile(rel) || !isTestFile(realRelPath(root, rel)))
         return { verdict: "deny", reason: `Denied: the Tester only edits test files, and ${rel} isn't one.` };
     }
     return decide(root, name, input);
