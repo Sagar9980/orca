@@ -61,6 +61,10 @@ if (runner === "claude-code" && !values.team) {
   console.error("--runner claude-code works with --team.");
   process.exit(1);
 }
+if (runner === "claude-code" && values.fake) {
+  console.error("--fake runs the scripted model; leave out --runner claude-code.");
+  process.exit(1);
+}
 
 let provider: ReturnType<typeof modelInfo>["provider"];
 try {
