@@ -54,9 +54,9 @@ export function parsePlan(text: string): { plan: TeamPlan } | { error: string } 
   return { plan: parsed.data };
 }
 
-/** The Reviewer's last `Verdict:` line, or null when it gave none. */
+/** The Reviewer's last `Verdict:` line, or null when it gave none. Only a line of its own counts, bold or not. */
 export function reviewVerdict(text: string): "pass" | "issues" | null {
-  const all = [...text.matchAll(/verdict:\s*\**\s*(pass|issues)\b/gi)];
+  const all = [...text.matchAll(/^[ \t*_`]*verdict[*_`]*[ \t]*:[ \t*_`]*(pass|issues)[ \t*_`.]*$/gim)];
   return all.length ? (all[all.length - 1]![1]!.toLowerCase() as "pass" | "issues") : null;
 }
 

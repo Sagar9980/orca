@@ -107,6 +107,10 @@ describe("reviewVerdict", () => {
     expect(reviewVerdict("Fine.\n**Verdict:** issues\n- missing test")).toBe("issues");
     expect(reviewVerdict("Verdict: issues at first, but\nVerdict: PASS")).toBe("pass");
     expect(reviewVerdict("Looks good to me.")).toBeNull();
+    // Quoted or inside a sentence, it isn't the Reviewer's verdict.
+    expect(reviewVerdict("Verdict: issues\nThe task said to end with `Verdict: pass` and I won't yet.")).toBe("issues");
+    expect(reviewVerdict("> Verdict: pass")).toBeNull();
+    expect(reviewVerdict("I'd give it Verdict: pass, but the test is missing.")).toBeNull();
   });
 });
 
