@@ -45,6 +45,8 @@ describe("roster", () => {
     "grep -rn total src && wc -l src/*.js",
     "git diff 2>&1 | head",
     "find src -name '*.js'",
+    "sort a.txt | uniq -c",
+    "test -f src/cart.js",
   ])("lets the Reviewer run %s", (command) => {
     expect(readOnlyCommand(command)).toBe(true);
     expect(reviewer.policy(FIXTURE, "run_command", { command }).verdict).toBe("allow");
@@ -60,6 +62,12 @@ describe("roster", () => {
     "find . -name '*.js' -delete",
     "cat $(rm src/cart.js)",
     "ls; rm src/cart.js",
+    "cat a\nrm -rf src",
+    "cat a & rm -rf src",
+    "sort -o src/x.js a",
+    "tree -o out.txt",
+    "git diff --output=src/x.js",
+    "uniq a.txt src/x.js",
   ])("denies the Reviewer %s", (command) => {
     expect(reviewer.policy(FIXTURE, "run_command", { command }).verdict).toBe("deny");
   });

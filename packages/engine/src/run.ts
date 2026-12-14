@@ -17,7 +17,7 @@ import { runClaudeCode, type ClaudeCodeEvent, type Effort } from "./claudeCode.j
 import { DEFAULT_MODEL } from "./models.js";
 import { runTeam, type AgentResult, type CheckResult, type Phase, type PlanQuestion } from "./orchestrator.js";
 import { decide } from "./policy.js";
-import { ROSTER, type Role } from "./roster.js";
+import { readOnlyCommand, ROSTER, type Role } from "./roster.js";
 import { runShell } from "./tools.js";
 import { buildWorker, type ApprovalAnswer, type ApprovalRequest, type WorkerEvent } from "./worker.js";
 import { closeWorkspace, openFolder, openWorkspace, type Workspace } from "./workspace.js";
@@ -396,6 +396,8 @@ export function startRun(options: StartRunOptions): RunHandle {
       status: id === "plan" ? "active" : "pending",
     }));
     let checkCount = 0;
+    /** Check commands the human approved, asked once each rather than every round. */
+    const approvedChecks = new Set<string>();
 
     return runTeam(
       {
@@ -432,10 +434,14 @@ export function startRun(options: StartRunOptions): RunHandle {
             if (stopped) break;
             const command = criterion.command!;
             let decision = decide(ws.root, "run_command", { command });
+            // The commands come from the Planner's reply, so one that could change anything is the human's call.
+            if (decision.verdict === "allow" && !readOnlyCommand(command) && !approvedChecks.has(command))
+              decision = { verdict: "ask", reason: "a check from the plan" };
             if (decision.verdict === "ask") {
               const id = `${runId}-check${++checkCount}`;
               const call = { id, name: "run_command", input: { command }, reason: decision.reason };
               const approved = (await askHuman(BUILDER, { calls: [call] }, false))[id];
+              if (approved) approvedChecks.add(command);
               decision = approved
                 ? { verdict: "allow", reason: "" }
                 : { verdict: "deny", reason: "Denied by the human." };

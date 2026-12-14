@@ -29,15 +29,17 @@ export function isTestFile(rel: string): boolean {
 
 /** Commands that only read. Anything else, or any output redirect, is denied to a read-only role. */
 const READ_ONLY_COMMAND =
-  /^(cat|head|tail|less|ls|tree|wc|sort|uniq|cut|nl|grep|rg|find|file|stat|diff|echo|pwd|true|git\s+(diff|log|show|status|blame|grep|ls-files|rev-parse|merge-base))\b/;
+  /^(cat|head|tail|less|ls|tree|wc|sort|uniq|cut|nl|grep|rg|find|file|stat|diff|echo|pwd|true|test|git\s+(diff|log|show|status|blame|grep|ls-files|rev-parse|merge-base))\b/;
 
 export function readOnlyCommand(command: string): boolean {
   // `2>&1` and `>/dev/null` write nothing; any other redirect could.
   const rest = command.replace(/\d?>&\d|\d?>\s*\/dev\/null/g, "");
   if (/>|\btee\b|\$\(|`/.test(rest)) return false;
   if (/\bfind\b[^|;&]*\s-(delete|exec|execdir|ok|fprint\w*)\b/.test(rest)) return false;
+  // Flags that write a file: `sort -o`, `tree -o`, `git diff --output`, and uniq's second file argument.
+  if (/--output\b|\b(sort|tree)\b[^|;&\n]*\s-o|\buniq(\s+-\S+)*\s+[^-\s|;&]\S*\s+[^-\s|;&]/.test(rest)) return false;
   return rest
-    .split(/&&|\|\||[|;]/)
+    .split(/&&|\|\||[|;&\n]/)
     .map((part) => part.trim())
     .every((part) => part === "" || READ_ONLY_COMMAND.test(part));
 }
