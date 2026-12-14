@@ -37,10 +37,13 @@ interface ModelGroup {
 const CLAUDE_MODEL_PREF = "orca-claude-model";
 const CLAUDE_EFFORT_PREF = "orca-claude-effort";
 
+/** This page's latest pick; the prefs only carry it over a reload, when storage works. */
+const picked: { model: string | null; effort: string | null } = { model: null, effort: null };
+
 /** The Claude Code model and effort picked in the composer, sent with a run that goes to Claude Code. */
 export function claudePick(): { claudeModel?: string; effort?: Effort } {
-  const model = readPref(CLAUDE_MODEL_PREF);
-  const effort = readPref(CLAUDE_EFFORT_PREF) as Effort | null;
+  const model = picked.model ?? readPref(CLAUDE_MODEL_PREF);
+  const effort = (picked.effort ?? readPref(CLAUDE_EFFORT_PREF)) as Effort | null;
   return {
     ...(model ? { claudeModel: model } : {}),
     ...(effort && EFFORTS.includes(effort) ? { effort } : {}),
@@ -253,6 +256,7 @@ export function Composer({ projects, project, onSelectProject }: Props) {
 
   const pickEffort = (level: string) => {
     setEffort(level);
+    picked.effort = level;
     writePref(CLAUDE_EFFORT_PREF, level);
   };
 
@@ -260,6 +264,7 @@ export function Composer({ projects, project, onSelectProject }: Props) {
   const pickClaude = async (id: string) => {
     if (chosen && !(await clearModel())) return;
     setClaudeModel(id);
+    picked.model = id;
     writePref(CLAUDE_MODEL_PREF, id);
     const levels = claudeModels.find((model) => model.id === id)?.efforts;
     if (levels && !levels.includes(effort as Effort)) pickEffort("");
@@ -460,14 +465,31 @@ export function Composer({ projects, project, onSelectProject }: Props) {
                 />
               ))}
             {!chosen && efforts.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1 px-2.5 pt-1 pb-2" role="radiogroup" aria-label="Effort">
+              <div
+                className="flex flex-wrap items-center gap-1 px-2.5 pt-1 pb-2"
+                role="radiogroup"
+                aria-label="Effort"
+                onKeyDown={(e) => {
+                  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+                  if (!step) return;
+                  e.preventDefault();
+                  const levels = ["", ...efforts];
+                  const at = Math.max(0, levels.indexOf(effort));
+                  const next = levels[(at + step + levels.length) % levels.length]!;
+                  pickEffort(next);
+                  e.currentTarget.querySelector<HTMLElement>(`[data-level="${next}"]`)?.focus();
+                }}
+              >
                 <span className="mr-1 font-mono text-[10.5px] tracking-[0.12em] text-faint uppercase">Effort</span>
-                {["", ...efforts].map((level) => (
+                {["", ...efforts].map((level, i) => (
                   <button
                     key={level || "auto"}
                     type="button"
                     role="radio"
+                    data-level={level}
                     aria-checked={effort === level}
+                    // Roving focus: only the chosen level is in the Tab order (the first one when none is).
+                    tabIndex={effort === level || (i === 0 && !efforts.includes(effort)) ? 0 : -1}
                     className={cn(
                       "h-6 rounded-[7px] border px-2 text-xs text-muted-foreground hover:border-border-strong",
                       effort === level && "border-primary bg-primary text-primary-foreground hover:border-primary",
