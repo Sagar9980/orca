@@ -258,7 +258,7 @@ export function Composer({ projects, project, onSelectProject }: Props) {
 
   /** Runs go to Claude Code again, on `id` (empty for its default). */
   const pickClaude = async (id: string) => {
-    if (chosen) await clearModel();
+    if (chosen && !(await clearModel())) return;
     setClaudeModel(id);
     writePref(CLAUDE_MODEL_PREF, id);
     const levels = claudeModels.find((model) => model.id === id)?.efforts;
@@ -266,16 +266,19 @@ export function Composer({ projects, project, onSelectProject }: Props) {
     close();
   };
 
-  const clearModel = async () => {
-    if (!desktop || savingModel) return;
+  /** Resolves false when the pick couldn't be cleared; the error is shown. */
+  const clearModel = async (): Promise<boolean> => {
+    if (!desktop || savingModel) return false;
     setSavingModel(true);
     setError(null);
     try {
       await desktop.clearModel();
       setModels((cur) => cur?.map((group) => ({ ...group, active: false })) ?? cur);
       close();
+      return true;
     } catch (err) {
       setError(bridgeError(err));
+      return false;
     } finally {
       setSavingModel(false);
     }
