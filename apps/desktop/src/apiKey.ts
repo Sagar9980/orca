@@ -8,7 +8,7 @@ import path, { dirname } from "node:path";
 // that key can call.
 
 /** Providers the account page can store a key for. The name is also the file in the data folder. */
-export const PROVIDERS = ["anthropic", "grok"] as const;
+export const PROVIDERS = ["anthropic", "grok", "openai"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 /** What the page may know about the key. */
@@ -46,7 +46,7 @@ interface Choices {
 }
 
 export function providerOf(input: unknown): Provider {
-  if (input === "anthropic" || input === "grok") return input;
+  if (PROVIDERS.includes(input as Provider)) return input as Provider;
   throw new Error("Unknown provider.");
 }
 
@@ -181,7 +181,7 @@ async function readChoices(): Promise<Choices> {
       const value = raw[provider];
       if (typeof value === "string") models[provider] = value;
     }
-    const active = raw.active === "anthropic" || raw.active === "grok" ? raw.active : null;
+    const active = PROVIDERS.includes(raw.active as Provider) ? (raw.active as Provider) : null;
     return { models, active: active && models[active] ? active : null };
   } catch {
     return { models: {}, active: null };
@@ -210,6 +210,13 @@ async function validateAPIKey(key: string, provider: Provider): Promise<void> {
     if (!res.ok) throw new Error(`Anthropic couldn't check the key right now (HTTP ${res.status}). Try again.`);
     return;
   }
+  if (provider === "openai") {
+    if (!/^sk-(?!ant-)[\w-]{20,400}$/.test(key)) throw new Error("That doesn't look like an OpenAI API key (sk-…).");
+    const res = await request("https://api.openai.com/v1/models", { Authorization: `Bearer ${key}` }, "OpenAI");
+    if (res.status === 401 || res.status === 403) throw new Error("OpenAI didn't accept that key.");
+    if (!res.ok) throw new Error(`OpenAI couldn't check the key right now (HTTP ${res.status}). Try again.`);
+    return;
+  }
   if (!/^xai-[\w-]{20,300}$/.test(key)) throw new Error("That doesn't look like a Grok API key (xai-…).");
   const res = await request("https://api.x.ai/v1/api-key", { Authorization: `Bearer ${key}` }, "Grok");
   if (res.status === 401 || res.status === 403) throw new Error("Grok didn't accept that key.");
@@ -217,7 +224,12 @@ async function validateAPIKey(key: string, provider: Provider): Promise<void> {
 }
 
 async function fetchModels(key: string, provider: Provider): Promise<{ id: string; name: string }[]> {
-  const models = provider === "anthropic" ? await anthropicModels(key) : await grokModels(key);
+  const models =
+    provider === "anthropic"
+      ? await anthropicModels(key)
+      : provider === "openai"
+        ? await openaiModels(key)
+        : await grokModels(key);
   const seen = new Set<string>();
   return models
     .filter((m) => {
@@ -249,6 +261,24 @@ async function anthropicModels(key: string): Promise<{ id: string; name: string 
     }
     if (body.has_more !== true || typeof body.last_id !== "string") break;
     after = body.last_id;
+  }
+  return models;
+}
+
+/**
+ * GPT models this key can call. The list has no modality field, so image, audio, realtime and embedding models are
+ * told apart by id; anything left that Orca hasn't priced shows as not runnable anyway.
+ */
+async function openaiModels(key: string): Promise<{ id: string; name: string }[]> {
+  const res = await request("https://api.openai.com/v1/models", { Authorization: `Bearer ${key}` }, "OpenAI");
+  if (res.status === 401 || res.status === 403) throw new Error("OpenAI didn't accept that key.");
+  if (!res.ok) throw new Error(`OpenAI couldn't list models right now (HTTP ${res.status}). Try again.`);
+  const body = (await res.json()) as { data?: { id?: unknown }[] };
+  const models: { id: string; name: string }[] = [];
+  for (const model of body.data ?? []) {
+    if (typeof model.id !== "string" || !model.id.startsWith("gpt-")) continue;
+    if (/image|audio|realtime|transcribe|tts|search|embedding/.test(model.id)) continue;
+    models.push({ id: model.id, name: model.id });
   }
   return models;
 }

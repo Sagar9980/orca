@@ -28,8 +28,8 @@ const engine = () => import("@orca/engine");
 export function loadDevKey() {
   const file = path.join(__dirname, "../../../packages/engine/.env");
   // loadEnvFile leaves variables that are already set, so a shell key still wins over the file.
-  // Load whenever either provider key is missing; skipping the file once Anthropic is set would drop GROK_API_KEY.
-  const missing = !process.env.ANTHROPIC_API_KEY || !process.env.GROK_API_KEY;
+  // Load whenever any provider key is missing; skipping the file once Anthropic is set would drop the others.
+  const missing = !process.env.ANTHROPIC_API_KEY || !process.env.GROK_API_KEY || !process.env.OPENAI_API_KEY;
   if (missing && existsSync(file)) process.loadEnvFile(file);
 }
 

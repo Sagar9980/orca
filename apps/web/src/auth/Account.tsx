@@ -43,6 +43,14 @@ const APIKeySections: APIKeySection[] = [
     provider: "grok",
     placeholder: "xai-…",
   },
+  {
+    title: "OpenAI API key",
+    description:
+      "Agents call GPT models with your own key, billed to your OpenAI account. It's encrypted with this computer's keychain and never sent to Orca's servers.",
+    apiKeyLink: "https://platform.openai.com/api-keys",
+    provider: "openai",
+    placeholder: "sk-…",
+  },
 ];
 
 /** A form inside an account section. */
