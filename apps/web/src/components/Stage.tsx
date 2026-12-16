@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { teamOf, type Agent, type RunState } from "@orca/shared";
 import { AGENT_STATUS_LABEL, formatTokens } from "../lib/labels";
+import { useTweenedNumber } from "../lib/hooks";
 import { Board } from "./Board";
 import { Comms } from "./Comms";
 
@@ -25,7 +26,7 @@ export function Stage({ state, agent, paused, onRespond }: Props) {
     () => state.messages.filter((m) => m.agentId === agent.id),
     [state.messages, agent.id],
   );
-  const tokens = subs.reduce((n, s) => n + s.tokens, 0);
+  const tokens = useTweenedNumber(subs.reduce((n, s) => n + s.tokens, 0));
 
   return (
     <main className="flex min-w-0 flex-col gap-[18px]">
