@@ -344,7 +344,8 @@ export function startRun(options: StartRunOptions): RunHandle {
           policy: agent.role.policy,
           instructions: agent.role.prompt,
           ...(claudeModel ? { model: claudeModel } : {}),
-          ...(effort ? { effort } : {}),
+          // The user's pick wins; otherwise the role's own, so the Planner and Reviewer think less here too.
+          ...((effort ?? agent.role.effort) ? { effort: effort ?? agent.role.effort } : {}),
           // Claude Code reports real paths (/private/var on macOS), so compare against the real worktree path.
           onEvent: (event) => onClaudeCodeEvent(fs.realpathSync(ws.root), event),
         });
@@ -361,6 +362,7 @@ export function startRun(options: StartRunOptions): RunHandle {
         apiKey,
         policy: agent.role.policy,
         instructions: agent.role.prompt,
+        ...(agent.role.effort ? { effort: agent.role.effort } : {}),
         ...(client ? { client } : {}),
       });
       const thread = { configurable: { thread_id: `${runId}/${agent.id}` } };

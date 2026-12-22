@@ -46,6 +46,8 @@ export interface GrokClient {
     system: string;
     messages: Anthropic.Beta.BetaMessageParam[];
     onText: (text: string) => void;
+    /** Ignored: Grok's reasoning is set per model (`reasoningEffort`). */
+    effort?: "low" | "medium" | "high";
   }): Promise<GrokCompletion>;
 }
 

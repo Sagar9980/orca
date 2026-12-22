@@ -98,7 +98,11 @@ export interface WorkerOptions {
   policy?: Policy;
   /** The role's own instructions, added to the system prompt. */
   instructions?: string;
+  /** How hard the model thinks. Claude defaults to high, OpenAI to medium; Grok's is fixed per model. */
+  effort?: Effort;
 }
+
+export type Effort = "low" | "medium" | "high";
 
 const SYSTEM_PROMPT = `You are a software engineer working in a project folder through tools.
 Read the code and run the tests before changing anything, make the smallest change that fixes the problem, and run the
@@ -127,6 +131,7 @@ export function buildWorker({
   checkpointer = new MemorySaver(),
   policy = decide,
   instructions = "",
+  effort,
 }: WorkerOptions) {
   // Throws for a model without known prices, since its budget couldn't be enforced.
   const info = modelInfo(model);
@@ -152,6 +157,7 @@ export function buildWorker({
           system,
           messages: state.messages,
           onText: (text) => config.writer?.({ kind: "text", text } satisfies WorkerEvent),
+          ...(effort ? { effort } : {}),
         })
       : await callAnthropic(state.messages, config);
     const usage = reply.usage;
@@ -216,7 +222,7 @@ export function buildWorker({
       tools: toolDefinitions,
       messages,
       thinking: { type: "adaptive" },
-      output_config: { effort: "high" },
+      output_config: { effort: effort ?? "high" },
       cache_control: { type: "ephemeral" },
       // Haiku has no server-side refusal fallback; sending the setting there is an error.
       ...(info.fallbacks ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
