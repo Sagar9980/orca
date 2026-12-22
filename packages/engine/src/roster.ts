@@ -95,10 +95,12 @@ Then reply with only this JSON object, no other text:
  "agents": [{"role": "builder", "mission": "<what to change>"}, {"role": "tester", "mission": "<what to test>"},
             {"role": "reviewer", "mission": "<what to check>"}],
  "criteria": [{"text": "<what must be true when done>", "command": "<shell command that exits 0 only when it holds>"}],
- "questions": [{"prompt": "<a decision only the human can make>", "options": ["<a>", "<b>"], "recommended": "<a>"}]}
+ "questions": [{"prompt": "<a decision only the human can make>", "options": ["<a>", "<b>"], "recommended": "<a>"}],
+ "files": [{"path": "<a file the team will read or change, including its tests>", "about": "<what it holds, briefly>"}]}
 Always include a builder. Leave out the tester when nothing can be tested, and the reviewer for a trivial change. Leave
 out a criterion's command when no command can check it. Ask questions only when the task can't go on without the
-human's answer; usually there are none.`,
+human's answer; usually there are none. List in "files" only the few files that matter, so the others don't explore
+the project again.`,
   policy: readOnly("Planner"),
   budgetShare: 0.1,
   maxTurns: 10,

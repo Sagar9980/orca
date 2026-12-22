@@ -30,6 +30,18 @@ const PlanSchema = z.object({
     .refine((agents) => agents.some((a) => a.role === "builder"), "the plan needs a builder"),
   criteria: z.array(z.object({ text: z.string().min(1), command: z.string().min(1).optional() })).default([]),
   questions: z.array(Question).default([]),
+  /** The files the Planner found that matter, so the other agents start there instead of exploring again. */
+  // Only a hint: plain path strings are taken too, and a list that still doesn't fit is dropped rather than failing
+  // the plan, which would cost a second Planner run.
+  files: z
+    .array(
+      z.preprocess(
+        (f) => (typeof f === "string" ? { path: f } : f),
+        z.object({ path: z.string().min(1), about: z.string().default("") }),
+      ),
+    )
+    .default([])
+    .catch([]),
 });
 
 export type TeamPlan = z.infer<typeof PlanSchema>;
@@ -145,6 +157,11 @@ export async function runTeam(deps: TeamDeps, options: TeamOptions): Promise<Tea
     const plan = state.plan!;
     const parts = [`Task: ${task}`, `Your part: ${mission(state, role)}`];
     if (plan.criteria.length) parts.push(`Done when:\n${plan.criteria.map((c) => `- ${c.text}`).join("\n")}`);
+    if (plan.files.length)
+      parts.push(
+        `The Planner already looked around. Start from these files instead of exploring the project again:\n` +
+          plan.files.map((f) => `- ${f.path}${f.about ? `: ${f.about}` : ""}`).join("\n"),
+      );
     if (state.answers.length)
       parts.push(`The human decided:\n${state.answers.map((a) => `- ${a.question} ${a.answer}`).join("\n")}`);
     if (role === "builder" && state.failures) parts.push(`The last attempt didn't pass yet:\n${state.failures}`);
