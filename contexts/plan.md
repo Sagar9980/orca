@@ -93,7 +93,8 @@ app alongside the CLI, which stays as a quick way to debug the engine on its own
 
 ### Phase C: Better worker loop
 
-- [ ] Context management: big tool results, long runs, summarizing, prompt caching.
+- [x] Context management: big tool results, long runs, prompt caching (section 8). Summarizing (compaction) waits
+      until runs get long enough to need it.
 - [x] Recovery: tool errors go back to the model, API errors retry, and the loop notices when it is stuck.
 - [x] Work in a git worktree / branch, never on uncommitted user work.
 - [x] Git like a teammate: pull the remote's new commits before a run, commit each step, then merge, push for a PR
@@ -205,3 +206,56 @@ how a node gets its answer.
 - Hosted / cloud runs and "Orca pays" billing.
 - LangSmith or LangGraph Platform; printed logs and our own events come first.
 - Non-technical "zero menu" mode.
+
+---
+
+## 8. Token use and codebase knowledge
+
+**In place:** prompt caching on Claude (`cache_control` on the whole request) and Grok's automatic caching; tool output
+caps in `tools.ts` (100 KB reads, 20k chars of command output, 500 listed files, 200 matches); turn, budget and
+stuck limits; Haiku by default; team agents get each other's summaries, not their transcripts. The Claude Code runner
+does its own caching and compaction.
+
+**Missing:**
+
+- The conversation only grows: every file read and test run is resent each turn (cheaper when cached, still large).
+- `read_file` always returns the whole file; no line range.
+- Each team agent explores the codebase again from scratch (part of the team's 2.4x tokens).
+- Effort is always `high` and every role uses the same model.
+- Nothing is remembered between runs.
+- OpenAI calls don't set `prompt_cache_key`.
+
+**Next, in order** (run the evals before and after each):
+
+- [x] `read_file` with `offset`/`limit` (2,000 lines by default, plain text so edits can copy it); `list_files` with a depth.
+- [x] Effort per role in `roster.ts`: Planner, Tester and Reviewer on `medium`, the Builder on the default. A model per
+      role is still open.
+- [x] The Planner returns the files that matter (`files` in the plan); every other agent's brief starts from them.
+- [x] Clear old tool results on long Claude runs with the API's context editing (`clear_tool_uses`, past 40k input
+      tokens, keeping the last 5). Server-side, so thinking blocks stay valid. Compaction for very long runs is still open.
+- [ ] Project memory and a repo map in the cached system prompt, built once and updated as the code changes.
+- [x] `prompt_cache_key` on OpenAI calls, one per worker conversation.
+
+**How others handle large codebases:**
+
+| Tool        | Approach                                                                                                  |
+| ----------- | --------------------------------------------------------------------------------------------------------- |
+| Claude Code | No index: grep and glob, `CLAUDE.md` memory, explore sub-agents that return only a summary, auto-compaction |
+| Aider       | Repo map: tree-sitter pulls out signatures, ranked to fit a token budget                                  |
+| Cursor      | Embeddings index for semantic search, re-indexing only what changed                                       |
+| Devin/Codex | Memory files and wikis (`AGENTS.md`, knowledge base) so facts aren't relearned                            |
+
+Orca's fit: keep grep search, add a repo map and project memory (Phase G), then an explore sub-agent (Phase F). Skip
+embeddings until those fall short: an index has to be kept current and is a lot of extra machinery.
+
+**Cursor's index, for reference:** a Merkle tree of file and folder hashes finds what changed by walking only branches
+whose hashes differ; changed files are split into syntactic chunks and embedded in the background, cached by chunk
+content; a teammate's tree is summarised into a simhash so the server can reuse a close existing index, and a hash
+can only be computed by someone who has the file.
+
+- [Cursor: Securely indexing large codebases](https://cursor.com/blog/secure-codebase-indexing) (Jan 2026)
+- [How Cursor indexes your codebase](https://levelup.gitconnected.com/how-cursor-indexes-50-000-files-in-21-seconds-f720aa0cda65)
+  (third-party rebuild, unverified)
+- [Bito: How Cursor's codebase indexing works](https://bito.ai/blog/how-cursors-codebase-indexing-works-2026-guide/)
+  (third-party, unverified)
+- [Aider: repo map](https://aider.chat/docs/repomap.html)
