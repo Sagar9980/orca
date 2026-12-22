@@ -170,6 +170,7 @@ export function buildWorker({
           messages: state.messages,
           onText: (text) => config.writer?.({ kind: "text", text } satisfies WorkerEvent),
           ...(effort ? { effort } : {}),
+          ...(config.configurable?.thread_id ? { cacheKey: String(config.configurable.thread_id) } : {}),
         })
       : await callAnthropic(state.messages, config);
     const usage = reply.usage;

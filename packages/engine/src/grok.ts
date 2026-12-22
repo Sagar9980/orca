@@ -48,6 +48,8 @@ export interface GrokClient {
     onText: (text: string) => void;
     /** Ignored: Grok's reasoning is set per model (`reasoningEffort`). */
     effort?: "low" | "medium" | "high";
+    /** Ignored: Grok caches on its own. */
+    cacheKey?: string;
   }): Promise<GrokCompletion>;
 }
 
