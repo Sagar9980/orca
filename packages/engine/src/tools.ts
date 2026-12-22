@@ -97,29 +97,34 @@ const handlers: { [K in ToolName]: (root: string, input: z.infer<(typeof schemas
   async read_file(root, { path: rel, offset = 1, limit = DEFAULT_READ_LINES }) {
     const file = await insideRoot(root, rel);
     const buf = await fs.readFile(file);
-    const lines = buf.toString("utf8").split("\n");
-    if (offset > lines.length) throw new Error(`${rel} has only ${lines.length} lines`);
-    const end = Math.min(lines.length, offset - 1 + limit);
-    let text = lines.slice(offset - 1, end).join("\n");
+    // Line breaks are found in the bytes, and only the lines asked for are decoded, so a huge log or data file costs
+    // a scan rather than one giant string.
+    const breaks: number[] = [];
+    for (let at = buf.indexOf(10); at !== -1; at = buf.indexOf(10, at + 1)) breaks.push(at);
+    const total = breaks.length + 1;
+    if (offset > total) throw new Error(`${rel} has only ${total} lines`);
+    const end = Math.min(total, offset - 1 + limit);
+    const from = offset === 1 ? 0 : breaks[offset - 2]! + 1;
+    const to = end === total ? buf.length : breaks[end - 1]!;
+    let text = buf.subarray(from, Math.min(to, from + MAX_READ_BYTES)).toString("utf8");
     let last = end;
     let longLine = false;
     // Long lines (minified code, data) are still capped by size. The cut falls on a line break, so the footer's range
     // is exactly what was returned and the next offset skips nothing.
-    if (text.length > MAX_READ_BYTES) {
-      const br = text.lastIndexOf("\n", MAX_READ_BYTES);
-      if (br > 0) {
+    if (to - from > MAX_READ_BYTES) {
+      const br = text.lastIndexOf("\n");
+      if (br >= 0) {
         text = text.slice(0, br);
         last = offset + text.split("\n").length - 1;
       } else {
-        text = text.slice(0, MAX_READ_BYTES);
         last = offset;
         longLine = true;
       }
     }
     // Plain text, no line numbers, so it can be copied into edit_file as is. Only a partial read says what it left out.
-    if (offset === 1 && last === lines.length && !longLine) return text;
-    const cutNote = longLine ? `; line ${offset} is over ${MAX_READ_BYTES} characters and was cut` : "";
-    return `${text}\n[lines ${offset}-${last} of ${lines.length}${cutNote}; read more with offset and limit]`;
+    if (offset === 1 && last === total && !longLine) return text;
+    const cutNote = longLine ? `; line ${offset} is over ${MAX_READ_BYTES} bytes and was cut` : "";
+    return `${text}\n[lines ${offset}-${last} of ${total}${cutNote}; read more with offset and limit]`;
   },
 
   async search(root, { pattern, path: rel }) {

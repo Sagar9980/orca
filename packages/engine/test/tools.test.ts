@@ -52,6 +52,14 @@ describe("tools", () => {
     expect((await run("read_file", { path: "long.txt", offset: 9 })).isError).toBe(true);
   });
 
+  it("reports an empty line before an oversized one as the only line read", async () => {
+    await fs.writeFile(path.join(root, "min.js"), "\n" + "x".repeat(150_000));
+    const { content } = await run("read_file", { path: "min.js" });
+    expect(content).toBe("\n[lines 1-1 of 2; read more with offset and limit]");
+    const next = (await run("read_file", { path: "min.js", offset: 2 })).content;
+    expect(next).toMatch(/^x{100000}\n\[lines 2-2 of 2; line 2 is over 100000 bytes and was cut;/);
+  });
+
   it("cuts an oversized read on a line break and reports only the lines it returned", async () => {
     const line = "x".repeat(999);
     await fs.writeFile(path.join(root, "big.txt"), Array(150).fill(line).join("\n"));
