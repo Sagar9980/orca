@@ -8,6 +8,8 @@ import { z } from "zod";
 // model input is validated here, since streamed tool input is not validated by the API.
 
 const MAX_READ_BYTES = 100_000;
+/** Lines `read_file` returns when no limit is given. A long file is read in parts instead of filling the context. */
+const DEFAULT_READ_LINES = 2_000;
 const MAX_OUTPUT_CHARS = 20_000;
 const MAX_LIST_ENTRIES = 500;
 const MAX_SEARCH_MATCHES = 200;
@@ -15,8 +17,15 @@ const COMMAND_TIMEOUT_MS = 60_000;
 const SKIP_DIRS = new Set([".git", "node_modules", "dist"]);
 
 const schemas = {
-  list_files: z.object({ path: z.string().describe('Folder relative to the project root, e.g. "."') }),
-  read_file: z.object({ path: z.string() }),
+  list_files: z.object({
+    path: z.string().describe('Folder relative to the project root, e.g. "."'),
+    depth: z.number().int().min(1).optional().describe("How many folder levels to go down. Default: all"),
+  }),
+  read_file: z.object({
+    path: z.string(),
+    offset: z.number().int().min(1).optional().describe("First line to read, counted from 1"),
+    limit: z.number().int().min(1).optional().describe(`How many lines to read. Default ${DEFAULT_READ_LINES}`),
+  }),
   search: z.object({
     pattern: z.string().describe("JavaScript regular expression"),
     path: z.string().describe("Folder or file to search, relative to the project root"),
@@ -32,8 +41,10 @@ const schemas = {
 export type ToolName = keyof typeof schemas;
 
 const descriptions: Record<ToolName, string> = {
-  list_files: "List files under a folder in the project, recursively. Skips .git, node_modules and dist.",
-  read_file: "Read a text file in the project.",
+  list_files:
+    "List files under a folder in the project, recursively. Skips .git, node_modules and dist. Folders below `depth` show as `name/`.",
+  read_file:
+    "Read a text file in the project. For a long file, read only the lines you need with offset and limit; search gives line numbers.",
   search: "Search project files for a regular expression. Returns file:line: text for each match.",
   edit_file:
     "Replace one exact occurrence of old_string with new_string in a file. With an empty old_string, creates the file.",
@@ -66,27 +77,49 @@ export async function runTool(root: string, name: string, input: unknown): Promi
 }
 
 const handlers: { [K in ToolName]: (root: string, input: z.infer<(typeof schemas)[K]>) => Promise<string> } = {
-  async list_files(root, { path: rel }) {
+  async list_files(root, { path: rel, depth = Infinity }) {
     const start = await insideRoot(root, rel);
     const out: string[] = [];
-    async function walk(dir: string) {
+    async function walk(dir: string, level: number) {
       for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
         if (out.length >= MAX_LIST_ENTRIES) return;
         if (SKIP_DIRS.has(entry.name)) continue;
         const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) await walk(full);
-        else out.push(path.relative(root, full));
+        if (!entry.isDirectory()) out.push(path.relative(root, full));
+        else if (level < depth) await walk(full, level + 1);
+        else out.push(`${path.relative(root, full)}/`);
       }
     }
-    await walk(start);
+    await walk(start, 1);
     return out.length ? out.join("\n") : "(no files)";
   },
 
-  async read_file(root, { path: rel }) {
+  async read_file(root, { path: rel, offset = 1, limit = DEFAULT_READ_LINES }) {
     const file = await insideRoot(root, rel);
     const buf = await fs.readFile(file);
-    const text = buf.subarray(0, MAX_READ_BYTES).toString("utf8");
-    return buf.length > MAX_READ_BYTES ? `${text}\n[truncated: file is ${buf.length} bytes]` : text;
+    const lines = buf.toString("utf8").split("\n");
+    if (offset > lines.length) throw new Error(`${rel} has only ${lines.length} lines`);
+    const end = Math.min(lines.length, offset - 1 + limit);
+    let text = lines.slice(offset - 1, end).join("\n");
+    let last = end;
+    let longLine = false;
+    // Long lines (minified code, data) are still capped by size. The cut falls on a line break, so the footer's range
+    // is exactly what was returned and the next offset skips nothing.
+    if (text.length > MAX_READ_BYTES) {
+      const br = text.lastIndexOf("\n", MAX_READ_BYTES);
+      if (br > 0) {
+        text = text.slice(0, br);
+        last = offset + text.split("\n").length - 1;
+      } else {
+        text = text.slice(0, MAX_READ_BYTES);
+        last = offset;
+        longLine = true;
+      }
+    }
+    // Plain text, no line numbers, so it can be copied into edit_file as is. Only a partial read says what it left out.
+    if (offset === 1 && last === lines.length && !longLine) return text;
+    const cutNote = longLine ? `; line ${offset} is over ${MAX_READ_BYTES} characters and was cut` : "";
+    return `${text}\n[lines ${offset}-${last} of ${lines.length}${cutNote}; read more with offset and limit]`;
   },
 
   async search(root, { pattern, path: rel }) {

@@ -37,6 +37,29 @@ describe("tools", () => {
     expect(content).not.toContain(".git/");
   });
 
+  it("lists only down to a depth", async () => {
+    const { content } = await run("list_files", { path: ".", depth: 1 });
+    expect(content).toContain("src/");
+    expect(content).not.toContain("src/cart.js");
+  });
+
+  it("reads a range of lines, and says what it left out", async () => {
+    await fs.writeFile(path.join(root, "long.txt"), ["a", "b", "c", "d", "e"].join("\n"));
+    expect((await run("read_file", { path: "long.txt" })).content).toBe("a\nb\nc\nd\ne");
+    expect((await run("read_file", { path: "long.txt", offset: 2, limit: 2 })).content).toBe(
+      "b\nc\n[lines 2-3 of 5; read more with offset and limit]",
+    );
+    expect((await run("read_file", { path: "long.txt", offset: 9 })).isError).toBe(true);
+  });
+
+  it("cuts an oversized read on a line break and reports only the lines it returned", async () => {
+    const line = "x".repeat(999);
+    await fs.writeFile(path.join(root, "big.txt"), Array(150).fill(line).join("\n"));
+    const { content } = await run("read_file", { path: "big.txt" });
+    expect(content).toMatch(/\[lines 1-100 of 150; read more with offset and limit\]$/);
+    expect(content.split("\n")).toHaveLength(101);
+  });
+
   it("searches with a regular expression", async () => {
     const { content } = await run("search", { pattern: "applyDiscount", path: "src" });
     expect(content).toMatch(/src\/cart\.js:\d+:/);
