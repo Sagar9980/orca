@@ -143,6 +143,19 @@ export async function checkClaudeLogin(timeoutMs = 20_000): Promise<ClaudeLogin>
   }
 }
 
+let listedModels: Promise<ClaudeModel[]> | null = null;
+
+/**
+ * The effort levels a Claude Code model takes ("default" is Claude Code's own pick), listed once per process; free, as
+ * no model is called. Empty when the model takes none or Claude Code couldn't list them.
+ */
+export async function claudeEfforts(model = "default"): Promise<Effort[]> {
+  listedModels ??= checkClaudeLogin().then((login) => login.models ?? []);
+  const models = await listedModels;
+  if (!models.length) listedModels = null; // Not listed this time; ask again next time.
+  return models.find((m) => m.id === model)?.efforts ?? [];
+}
+
 function describeLogin(account: AccountInfo, executable: string | null): ClaudeLogin {
   // The env has no key, so a token here can only be the user's own `claude auth login`.
   const signedIn =
