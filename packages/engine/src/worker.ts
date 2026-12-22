@@ -161,6 +161,10 @@ export function buildWorker({
     throw new Error(`maxTurns must be a positive integer, got ${maxTurns}`);
 
   const system = (commits ? SYSTEM_PROMPT + COMMIT_PROMPT : SYSTEM_PROMPT) + roleText(instructions);
+  const betas = [
+    ...(info.contextEditing ? ["context-management-2025-06-27"] : []),
+    ...(info.fallbacks ? ["server-side-fallback-2026-07-01"] : []),
+  ];
 
   async function callModel(state: WorkerStateType, config: LangGraphRunnableConfig) {
     const reply = otherApi
@@ -237,9 +241,10 @@ export function buildWorker({
       thinking: { type: "adaptive" },
       output_config: { effort: effort ?? "high" },
       cache_control: { type: "ephemeral" },
-      context_management: { edits: [CLEAR_OLD_TOOL_RESULTS] },
-      // Haiku has no server-side refusal fallback; sending the setting there is an error.
-      betas: ["context-management-2025-06-27", ...(info.fallbacks ? ["server-side-fallback-2026-07-01"] : [])],
+      // Each setting goes only to models listed as taking it in models.ts; Haiku has no server-side refusal fallback,
+      // and sending a setting a model doesn't take is an error.
+      ...(info.contextEditing ? { context_management: { edits: [CLEAR_OLD_TOOL_RESULTS] } } : {}),
+      ...(betas.length ? { betas } : {}),
       ...(info.fallbacks ? { fallbacks: "default" as const } : {}),
     });
     stream.on("text", (text) => config.writer?.({ kind: "text", text } satisfies WorkerEvent));
