@@ -28,8 +28,9 @@ pnpm monorepo, TypeScript everywhere.
   new commits; on its own branch the agent commits each step, and a finished run's branch is merged, pushed for a PR
   or discarded from the run page (`src/review.ts`, `ReviewPanel` in the web app). `startRun({ team: true })` runs a
   Planner, Builder, Tester and Reviewer with a fix loop (`src/orchestrator.ts`, roles in `src/roster.ts`). `browser: true` (`fix --browser`)
-  gives the worker Google Chrome in a fresh profile (`src/browser.ts`, rules in `src/browserPolicy.ts`; its tests need
-  Chrome installed). Defaults to `claude-haiku-5-5` to keep testing cheap. Needs
+  gives the worker Google Chrome (`src/browser.ts`, rules in `src/browserPolicy.ts`; its tests need Chrome installed) in
+  a lasting profile of Orca's own, where only the user signs in (`src/browserProfile.ts`;
+  `pnpm --filter @orca/engine browser open | clear`). Defaults to `claude-haiku-5-5` to keep testing cheap. Needs
   `ANTHROPIC_API_KEY` in `packages/engine/.env`.
 - Evals: `pnpm --filter @orca/engine eval` runs the tasks in `packages/engine/evals/tasks` and reports pass rate, cost
   and turns (`--repeat 3`, `--baseline evals/results/<run>` to compare, task names to run only those; `--team` for

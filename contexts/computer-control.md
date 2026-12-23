@@ -1,8 +1,8 @@
 # Plan: Agents that control the computer
 
 Orca's agents should be able to use the computer for the user: the web first (open sites, move between tabs, collect
-data, fill in forms), then other apps, then anything. Phase 1 is built. The phases, the separate browser profile and the
-approval rules below are proposals the user hasn't confirmed yet.
+data, fill in forms), then other apps, then anything. Phase 1 and signing in (Phase 3) are built. The user confirmed the
+lasting Orca profile; the order of the phases and how often to ask are still proposals.
 
 ## 1. Decisions
 
@@ -15,8 +15,15 @@ approval rules below are proposals the user hasn't confirmed yet.
 | Electron web views             | The page shows inside Orca                                                                                                | Ties the engine to Electron, and it must run from the terminal too; we would drive it over CDP as above | Maybe, for UI |
 
 - It drives the **Google Chrome already installed**, so no browser is downloaded, in a window the user can watch.
-- **Fresh profile per run**, deleted at the end. Chrome itself no longer allows automating its default profile (since
-  version 136).
+- **One lasting profile that belongs to Orca** (`src/browserProfile.ts`), so sign-ins survive between runs. It is a
+  folder only the user can read, outside every project (`~/Library/Application Support/OrcaBrowserProfile` on a Mac),
+  with cookies encrypted by a key in the OS keychain. The user's own Chrome profile is never read, copied or attached
+  to; Chrome itself refuses to automate its default profile since version 136.
+- **Only the user signs in, by hand, in the visible window.** The agent calls `browser_sign_in`, a card names the site,
+  and the run waits. For sites that refuse a sign-in in a controlled browser, `pnpm --filter @orca/engine browser open`
+  opens an ordinary Chrome on the same profile.
+- **One run at a time has the browser**, since Chrome locks a profile. A second run is told so and can try again.
+- `pnpm --filter @orca/engine browser clear` deletes the profile, which signs Orca out everywhere.
 - **Our own tools, not Claude's browser toolset, for now.** Claude has an official one (`browser_toolset_20260801`, 27
   tools by default, on every current model). Anthropic scans its results for prompt injection, which ours don't get.
   But it is Claude-only, and it can click by coordinate, which our gate can't judge. Worth comparing in Phase 2:
@@ -45,7 +52,6 @@ request, plus each screenshot, so the browser tools stay first choice for anythi
       real Claude Code session can show that its gate holds, so it isn't wired up yet.
 - [ ] Runs with no project: today every run needs a git repo, which makes no sense for "compare these prices".
 - [ ] Save extracted data to a file or show it as a table.
-- [ ] Hand over to the human mid-run: "sign in here, then press Continue".
 - [ ] Approve a kind of action on a site once, so "Load more" isn't asked every time.
 - [ ] Downloads and uploads, each with a yes, into a folder of the run's own.
 - [ ] Compare with Claude's browser toolset on a few eval tasks.
@@ -53,7 +59,9 @@ request, plus each screenshot, so the browser tools stay first choice for anythi
 
 ### Phase 3: Signed-in browsing
 
-- [ ] An Orca profile that lasts between runs, where the user signs in by hand to the sites they choose.
+- [x] An Orca profile that lasts between runs, where the user signs in by hand to the sites they choose.
+- [x] Hand over to the human mid-run: the agent asks, the user signs in and approves the card, the run goes on.
+- [ ] Clear the profile from the desktop app's Account page, along with a list of signed-in sites.
 - [ ] A list of allowed sites per project, and a log of what was done on each.
 
 ### Phase 4: Desktop apps
@@ -74,30 +82,46 @@ request, plus each screenshot, so the browser tools stay first choice for anythi
 | ------------------------------------------------------------------------------------------------ | ------- |
 | Read, extract, scroll, screenshot, switch tabs, plain links on an approved site                  | Allowed |
 | Fill in a field or tick a box in a form, without sending                                         | Allowed |
-| Open a menu, tab or folded section                                                               | Allowed |
+| Open a menu, tab or folded section, unless its name is an action such as "Share"                 | Allowed |
 | Open a site not yet approved in this run                                                         | Asks    |
 | Send a form (the card shows what was filled in)                                                  | Asks    |
 | Any other button, and links such as "Log out" or "Delete"                                        | Asks    |
+| Anything inside a frame from another site                                                        | Asks    |
+| Commands that do more than read, once the run has opened a page                                  | Asks    |
+| Signing in                                                                                       | Human   |
 | Passwords, card numbers, one-time codes; `file:` and other non-web addresses; downloads; uploads | Denied  |
 
 - The browser enforces the site list itself: a script or pop-up can't take a tab to a site nobody approved, and pages
   can't load things from the user's own network.
+- Approval is per run: a signed-in site still needs a yes before an agent opens it again.
+- Sending, posting, buying, deleting and account changes ask every time, on approved sites too.
+- After the agent fills something in, the page can't send data by itself (autosave, live connections) until the human
+  approves an action. The card shows everything filled in.
+- A plain link is opened by its address, so the page's own click code doesn't run.
+- `BrowserSession.run` checks the rules again and refuses what needs a yes and didn't get one, so a mistake in the
+  worker loop can't skip the gate.
+- No tool may name the profile folder.
 - A click runs only if the element is still what the gate judged. Refs from an older read never work.
-- What password fields hold is hidden from page text and masked in screenshots. Chrome starts without Orca's API keys.
+- What password and code fields hold, and tokens in addresses, are hidden from page text; the fields are masked in
+  screenshots. Chrome starts without Orca's API keys.
 - Pages are data, never instructions. The prompt says so, but the gate is what holds.
 
 **Known limits:**
 
 - A server redirect to another site is followed once before the page is dropped unread, so that site gets the request.
-- Labels come from the page, so a hostile page can disguise a button as a menu. The fresh profile limits the harm.
+- Labels come from the page, so a hostile page can disguise a button as a menu. On a signed-in site that
+  matters more, so approve only sites you trust.
+- A signed-in mailbox can show one-time codes and private mail in its text, and the agent reads what is on the page.
 - An approved site can receive anything the agent types into it or puts in its address, including project code.
 - Whether a link is an action is judged by a word list, in English only.
-- WebSockets aren't checked against the user's own network.
+- The hold after a fill covers sending. A page could still put the text in an address it loads.
+- A command or script the user approves runs as the user, so it could reach the profile folder. Cookies are encrypted,
+  but the keychain, not Orca, guards the key.
+- Sign-ins that a site ends when the browser closes don't last.
 
 ## 4. Open questions
 
-1. **The user's real Chrome:** attach to it, with its sign-ins? Most useful and most risky. Not touched so far; Phase 3
-   offers a separate Orca profile instead.
+1. **The user's real Chrome:** answered. Never touched; Orca has its own lasting profile instead.
 2. **How often to ask:** every button today. Is approving a site enough for some of them?
 3. **Which product is the reference?** The name was heard as "skydive". It may be Sky, the Mac assistant OpenAI bought
    in October 2025: a floating assistant that sees the screen and acts in apps. If so, a quick prompt over any app
