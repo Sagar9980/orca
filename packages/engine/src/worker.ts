@@ -9,6 +9,13 @@ import {
   type BaseCheckpointSaver,
   type LangGraphRunnableConfig,
 } from "@langchain/langgraph";
+import {
+  BROWSER_PROMPT,
+  browserToolDefinitions,
+  isBrowserTool,
+  type BrowserResult,
+  type BrowserSession,
+} from "./browser.js";
 import { grokClient, type GrokClient } from "./grok.js";
 import { openaiClient, type OpenAIClient } from "./openai.js";
 import { costUsd, DEFAULT_MODEL, modelInfo, type Usage } from "./models.js";
@@ -44,6 +51,7 @@ export interface ApprovalRequest {
 /** The resume value: a yes or no for each asked call id. */
 export type ApprovalAnswer = Record<string, boolean>;
 
+type ToolCall = Anthropic.Beta.BetaToolUseBlockParam;
 type Approval = { allowed: boolean; reason: string };
 
 const WorkerState = Annotation.Root({
@@ -98,6 +106,8 @@ export interface WorkerOptions {
   policy?: Policy;
   /** The role's own instructions, added to the system prompt. */
   instructions?: string;
+  /** Gives the worker the browser tools. The caller closes it. Claude models only. */
+  browser?: BrowserSession;
 }
 
 const SYSTEM_PROMPT = `You are a software engineer working in a project folder through tools.
@@ -127,6 +137,7 @@ export function buildWorker({
   checkpointer = new MemorySaver(),
   policy = decide,
   instructions = "",
+  browser,
 }: WorkerOptions) {
   // Throws for a model without known prices, since its budget couldn't be enforced.
   const info = modelInfo(model);
@@ -143,7 +154,16 @@ export function buildWorker({
   if (!Number.isInteger(maxTurns) || maxTurns <= 0)
     throw new Error(`maxTurns must be a positive integer, got ${maxTurns}`);
 
-  const system = (commits ? SYSTEM_PROMPT + COMMIT_PROMPT : SYSTEM_PROMPT) + roleText(instructions);
+  if (browser && !anthropic) throw new Error("The browser needs a Claude model for now.");
+
+  const system =
+    (commits ? SYSTEM_PROMPT + COMMIT_PROMPT : SYSTEM_PROMPT) +
+    (browser ? BROWSER_PROMPT : "") +
+    roleText(instructions);
+  const tools = browser ? [...toolDefinitions, ...browserToolDefinitions] : toolDefinitions;
+  /** Without a browser its tools fall through to `policy`, which denies names it doesn't know. */
+  const decideCall = ({ name, input }: ToolCall, earlier: ToolCall[]): Decision =>
+    browser && isBrowserTool(name) ? browser.decide(name, input, earlier) : policy(root, name, input);
 
   async function callModel(state: WorkerStateType, config: LangGraphRunnableConfig) {
     const reply = otherApi
@@ -213,7 +233,7 @@ export function buildWorker({
       model,
       max_tokens: 64000,
       system,
-      tools: toolDefinitions,
+      tools,
       messages,
       thinking: { type: "adaptive" },
       output_config: { effort: "high" },
@@ -242,7 +262,7 @@ export function buildWorker({
    */
   function gate(state: WorkerStateType, config: LangGraphRunnableConfig) {
     const calls = toolCalls(state.messages[state.messages.length - 1]);
-    const decisions = new Map<string, Decision>(calls.map((c) => [c.id, policy(root, c.name, c.input)]));
+    const decisions = new Map<string, Decision>(calls.map((c, i) => [c.id, decideCall(c, calls.slice(0, i))]));
 
     const asks = calls.filter((c) => decisions.get(c.id)!.verdict === "ask");
     const answers: ApprovalAnswer = asks.length
@@ -273,14 +293,31 @@ export function buildWorker({
   async function callTools(state: WorkerStateType, config: LangGraphRunnableConfig) {
     const calls = toolCalls(state.messages[state.messages.length - 1]);
     const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
+    /** Browser calls build on each other: a form isn't sent when filling it in went wrong. */
+    let browserFailed = false;
     for (const call of calls) {
       // No approval from the gate means no run, so there is no way around it.
       const approval = state.approvals[call.id];
-      const result = approval?.allowed
-        ? await runTool(root, call.name, call.input)
-        : { content: approval?.reason ?? "Denied: not approved by the gate.", isError: true };
-      config.writer?.({ kind: "tool_result", id: call.id, name: call.name, ...result } satisfies WorkerEvent);
-      results.push({ type: "tool_result", tool_use_id: call.id, content: result.content, is_error: result.isError });
+      const { content, isError, image }: BrowserResult = !approval?.allowed
+        ? { content: approval?.reason ?? "Denied: not approved by the gate.", isError: true }
+        : !browser || !isBrowserTool(call.name)
+          ? await runTool(root, call.name, call.input)
+          : browserFailed
+            ? { content: "Not run: an earlier browser action in this turn failed.", isError: true }
+            : await browser.run(call.name, call.input);
+      if (isError && isBrowserTool(call.name)) browserFailed = true;
+      config.writer?.({ kind: "tool_result", id: call.id, name: call.name, content, isError } satisfies WorkerEvent);
+      results.push({
+        type: "tool_result",
+        tool_use_id: call.id,
+        content: image
+          ? [
+              { type: "text", text: content },
+              { type: "image", source: { type: "base64", media_type: "image/jpeg", data: image } },
+            ]
+          : content,
+        is_error: isError,
+      });
     }
     // Errors go back to the model so it can recover, but a run where nothing works stops instead of looping.
     const failedRounds = results.every((r) => r.is_error) ? state.failedRounds + 1 : 0;
