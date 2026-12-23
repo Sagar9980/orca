@@ -289,6 +289,8 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
     model,
     effort,
   } = options;
+  // A run stopped before this point never fires "abort" again, so no session may start.
+  if (signal.aborted) return { ok: false, text: "Stopped.", turns: 0, estimatedUsd: 0 };
   const abort = new AbortController();
   signal.addEventListener("abort", () => abort.abort(), { once: true });
   /** The gate's decision per tool call, so canUseTool asks with the same reason. */
