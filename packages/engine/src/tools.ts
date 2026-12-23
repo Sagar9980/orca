@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { PROFILE_FOLDER } from "./browserProfile.js";
 
 // The tools a worker can call. Every path is checked against the project folder after resolving symlinks, and
 // model input is validated here, since streamed tool input is not validated by the API.
@@ -18,7 +19,7 @@ const MAX_SEARCH_BYTES = 10_000_000;
 /** A matching line longer than this (minified code, data) is cut around the match. */
 const MAX_MATCH_CHARS = 500;
 const COMMAND_TIMEOUT_MS = 60_000;
-const SKIP_DIRS = new Set([".git", "node_modules", "dist"]);
+const SKIP_DIRS = new Set([".git", "node_modules", "dist", PROFILE_FOLDER]);
 
 const schemas = {
   list_files: z.object({

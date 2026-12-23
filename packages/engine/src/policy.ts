@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { PROFILE_FOLDER } from "./browserProfile.js";
 
 // Decides what happens to each tool call before it runs. Pure and synchronous on purpose: the gate node calls it
 // before `interrupt()`, and that code runs again on resume, so it must have no side effects.
@@ -88,11 +89,23 @@ function outsidePath(root: string, command: string): string | null {
   return null;
 }
 
+/**
+ * Whether a call names Orca's browser profile, which holds the user's sign-ins. No agent has a reason to touch it. A
+ * script could still reach it unseen, so Chrome also encrypts the cookies in it with a key from the OS keychain.
+ */
+export function touchesBrowserProfile(input: unknown): boolean {
+  const args = (input ?? {}) as Record<string, unknown>;
+  return [args.path, args.file_path, args.notebook_path, args.command].some(
+    (value) => typeof value === "string" && value.toLowerCase().includes(PROFILE_FOLDER.toLowerCase()),
+  );
+}
+
 /** Decides one tool call. `decide` is the base policy; roles in roster.ts wrap it with their own rules. */
 export type Policy = (root: string, name: string, input: unknown) => Decision;
 
 export function decide(root: string, name: string, input: unknown): Decision {
   const args = (input ?? {}) as Record<string, unknown>;
+  if (touchesBrowserProfile(input)) return { verdict: "deny", reason: "Denied: that is Orca's browser profile." };
   switch (name) {
     case "read_file":
       if (SECRETS_FILE.test(String(args.path ?? ""))) return { verdict: "ask", reason: "reads a secrets file" };

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decideBrowser, isPrivateHost, siteOf, webAddress, type ElementInfo } from "../src/browserPolicy.js";
+import { defaultProfileDir } from "../src/browserProfile.js";
+import { decideClaudeTool } from "../src/claudeCode.js";
 import { decide } from "../src/policy.js";
 
 const base: ElementInfo = {
@@ -71,6 +73,14 @@ describe("browser policy", () => {
     expect(on({ kind: "field" }, "browser_type", { text: "x", submit: true }).verdict).toBe("ask");
     expect(on({ kind: "field", secret: true }, "browser_type", { text: "x" }).verdict).toBe("deny");
     expect(on({}, "browser_type", { text: "x" }).verdict).toBe("deny");
+  });
+
+  it("keeps every tool away from the browser profile", () => {
+    const file = `${defaultProfileDir()}/Default/Cookies`;
+    expect(decide("/", "run_command", { command: `cat "${file}"` }).verdict).toBe("deny");
+    expect(decide("/", "read_file", { path: file.toUpperCase() }).verdict).toBe("deny");
+    expect(decideClaudeTool("/", "Bash", { command: `cp -r "${file}" .` }).verdict).toBe("deny");
+    expect(decideClaudeTool("/", "Read", { file_path: file }).verdict).toBe("deny");
   });
 
   it("denies unknown refs, and browser tools in a worker without a browser", () => {

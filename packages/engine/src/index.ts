@@ -7,6 +7,7 @@ export {
   type WorkerOptions,
 } from "./worker.js";
 export { BrowserSession } from "./browser.js";
+export { clearProfile, defaultProfileDir } from "./browserProfile.js";
 export { decide, type Decision, type Verdict } from "./policy.js";
 export { runTool, toolDefinitions, type ToolName, type ToolResult } from "./tools.js";
 export { costUsd, DEFAULT_MODEL, MODELS, modelProvider, type ModelProvider, type Usage } from "./models.js";
