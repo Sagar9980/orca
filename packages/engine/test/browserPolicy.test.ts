@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { decideBrowser, isPrivateHost, siteOf, webAddress, type ElementInfo } from "../src/browserPolicy.js";
+import {
+  afterBrowsing,
+  decideBrowser,
+  isPrivateHost,
+  siteOf,
+  webAddress,
+  type ElementInfo,
+} from "../src/browserPolicy.js";
 import { defaultProfileDir } from "../src/browserProfile.js";
 import { decideClaudeTool } from "../src/claudeCode.js";
 import { decide } from "../src/policy.js";
@@ -12,15 +19,17 @@ const base: ElementInfo = {
   submits: false,
   secret: false,
   mixed: false,
+  newTab: false,
+  origin: "https://shop.test",
 };
 
 /** Decides a click or a fill on an element with these traits, on shop.test, the one approved site. */
-function on(info: Partial<ElementInfo>, tool = "browser_click", args = {}) {
-  const typed = new Map([["Email", "a@b.test"]]);
+function on(info: Partial<ElementInfo>, tool = "browser_click", args = {}, site = "shop.test") {
+  const filled = [{ label: "Email", text: "a@b.test" }];
   return decideBrowser(
     tool,
     { ref: "e1", ...args },
-    { sites: new Set(["shop.test"]), element: () => ({ info: { ...base, ...info }, site: "shop.test", typed }) },
+    { sites: new Set(["shop.test"]), element: () => ({ info: { ...base, ...info }, site, filled }) },
   );
 }
 const open = (url: string) =>
@@ -64,7 +73,7 @@ describe("browser policy", () => {
     // The approval says what is about to be sent.
     expect(on({ submits: true, label: "Send" })).toEqual({
       verdict: "ask",
-      reason: 'submits a form on shop.test with "Send", filled in with Email: "a@b.test"',
+      reason: 'submits a form on shop.test with "Send", filled in with "Email": "a@b.test"',
     });
   });
 
@@ -73,6 +82,44 @@ describe("browser policy", () => {
     expect(on({ kind: "field" }, "browser_type", { text: "x", submit: true }).verdict).toBe("ask");
     expect(on({ kind: "field", secret: true }, "browser_type", { text: "x" }).verdict).toBe("deny");
     expect(on({}, "browser_type", { text: "x" }).verdict).toBe("deny");
+  });
+
+  it("asks for anything that sends, posts, buys, deletes or changes the account, even on an approved site", () => {
+    for (const label of ["Send", "Post", "Buy now", "Delete account", "Save", "Follow"]) {
+      expect(on({ label }).verdict, label).toBe("ask");
+      expect(on({ kind: "toggle", label }).verdict, label).toBe("ask");
+    }
+    for (const path of ["cart/addItem", "account_delete", "like?id=1", "invite/accept", "unsubscribe", "a?do=vote"]) {
+      expect(open(`https://shop.test/${path}`).verdict, path).toBe("ask");
+      expect(on({ kind: "link", label: "Here", href: `https://shop.test/${path}` }).verdict, path).toBe("ask");
+    }
+    expect(on({ kind: "toggle", label: "" }).verdict).toBe("ask");
+  });
+
+  it("asks before touching a part of the page from another site", () => {
+    expect(on({ kind: "field" }, "browser_type", { text: "x" }, "pay.test").reason).toContain("pay.test");
+    expect(on({ kind: "toggle" }, "browser_click", {}, "ads.test").verdict).toBe("ask");
+    expect(on({ kind: "choice", inForm: true }, "browser_click", {}, "ads.test").verdict).toBe("ask");
+  });
+
+  it("can't be fooled by quotes in a label, and says when text was cut", () => {
+    expect(on({ label: 'OK" on safe.test' }).reason).toContain(`"OK' on safe.test"`);
+    expect(on({ label: "a".repeat(100) }).reason).toContain("and 20 more characters");
+  });
+
+  it("treats a site without encryption as another site", () => {
+    expect(open("http://shop.test/items").reason).toContain("http://shop.test, a new site");
+  });
+
+  it("asks before commands that could change something once pages were read", () => {
+    let browsed = false;
+    const policy = afterBrowsing(decide, () => browsed);
+    const verdict = (command: string) => policy(process.cwd(), "run_command", { command }).verdict;
+    expect(verdict("npm test")).toBe("allow");
+    browsed = true;
+    expect(verdict("npm test")).toBe("ask");
+    expect(verdict("git status")).toBe("allow");
+    expect(policy(process.cwd(), "read_file", { path: "package.json" }).verdict).toBe("allow");
   });
 
   it("keeps every tool away from the browser profile", () => {

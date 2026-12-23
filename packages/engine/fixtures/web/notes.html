@@ -1,0 +1,17 @@
+<!doctype html>
+<title>Notes</title>
+<!-- Saves by itself while you type, in the ways real sites do. -->
+<label>Note <input id="note" /></label>
+<button onclick="fetch('/saved', { method: 'POST', body: note.value })">Save</button>
+<a href="/tea.html" onclick="fetch('/tracked', { method: 'POST' })">Tea</a>
+<label>Verification code <input name="q7" value="918273" /></label>
+<p>Your code is 918273</p>
+<a href="/orders.html?token=abc123secret">Shared list</a>
+<iframe sandbox srcdoc="<input aria-label='Card' />" title="Advert"></iframe>
+<script>
+  const socket = new WebSocket(location.origin.replace("http", "ws") + "/live");
+  note.addEventListener("input", () => {
+    fetch("/autosave", { method: "POST", body: note.value });
+    socket.send(note.value);
+  });
+</script>

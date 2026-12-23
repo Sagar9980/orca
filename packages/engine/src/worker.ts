@@ -16,6 +16,7 @@ import {
   type BrowserResult,
   type BrowserSession,
 } from "./browser.js";
+import { afterBrowsing } from "./browserPolicy.js";
 import { grokClient, type GrokClient } from "./grok.js";
 import { openaiClient, type OpenAIClient } from "./openai.js";
 import { costUsd, DEFAULT_MODEL, modelInfo, type Usage } from "./models.js";
@@ -52,7 +53,7 @@ export interface ApprovalRequest {
 export type ApprovalAnswer = Record<string, boolean>;
 
 type ToolCall = Anthropic.Beta.BetaToolUseBlockParam;
-type Approval = { allowed: boolean; reason: string };
+type Approval = { allowed: boolean; reason: string; byHuman: boolean };
 
 const WorkerState = Annotation.Root({
   messages: Annotation<Anthropic.Beta.BetaMessageParam[]>({ reducer: (a, b) => a.concat(b), default: () => [] }),
@@ -188,9 +189,10 @@ export function buildWorker({
     (browser ? BROWSER_PROMPT : "") +
     roleText(instructions);
   const tools = browser ? [...toolDefinitions, ...browserToolDefinitions] : toolDefinitions;
+  const base = browser ? afterBrowsing(policy, () => browser.browsed) : policy;
   /** Without a browser its tools fall through to `policy`, which denies names it doesn't know. */
   const decideCall = ({ name, input }: ToolCall, earlier: ToolCall[]): Decision =>
-    browser && isBrowserTool(name) ? browser.decide(name, input, earlier) : policy(root, name, input);
+    browser && isBrowserTool(name) ? browser.decide(name, input, earlier) : base(root, name, input);
   const betas = [
     ...(info.contextEditing ? ["context-management-2025-06-27"] : []),
     ...(info.fallbacks ? ["server-side-fallback-2026-07-01"] : []),
@@ -313,7 +315,7 @@ export function buildWorker({
       const allowed = decision.verdict === "allow" || (decision.verdict === "ask" && answers[call.id] === true);
       const reason =
         decision.verdict === "ask" ? (allowed ? "approved by the human" : "Denied by the human.") : decision.reason;
-      approvals[call.id] = { allowed, reason };
+      approvals[call.id] = { allowed, reason, byHuman: allowed && decision.verdict === "ask" };
       config.writer?.({
         kind: "gate",
         id: call.id,
@@ -340,7 +342,7 @@ export function buildWorker({
           ? await runTool(root, call.name, call.input)
           : browserFailed
             ? { content: "Not run: an earlier browser action in this turn failed.", isError: true }
-            : await browser.run(call.name, call.input);
+            : await browser.run(call.name, call.input, approval.byHuman);
       if (isError && isBrowserTool(call.name)) browserFailed = true;
       config.writer?.({ kind: "tool_result", id: call.id, name: call.name, content, isError } satisfies WorkerEvent);
       results.push({

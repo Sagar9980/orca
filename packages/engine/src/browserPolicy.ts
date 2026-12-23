@@ -1,4 +1,5 @@
-import type { Decision } from "./policy.js";
+import type { Decision, Policy } from "./policy.js";
+import { readOnlyCommand } from "./roster.js";
 
 // The gate's rules for browser tools. Pure and synchronous like policy.ts: it judges an element from what the last
 // browser_read recorded, and browser.ts checks that the live element still matches before acting on it.
@@ -19,17 +20,32 @@ export interface ElementInfo {
   secret: boolean;
   /** Holds other controls, so a click may land on one of those instead. */
   mixed: boolean;
+  /** A link that opens a new tab. */
+  newTab: boolean;
+  /** Where the element's own document comes from, as scheme and host. */
+  origin: string;
+}
+
+/** An element as last read, with what the agent has filled in on its page and not sent yet. */
+export interface FoundElement {
+  info: ElementInfo;
+  /** The site of the element's own document, which for an embedded frame isn't the page's. */
+  site: string;
+  filled: { label: string; text: string }[];
 }
 
 /** What the rules may look at: the approved sites and the elements of the last read. */
 export interface BrowserView {
   sites: ReadonlySet<string>;
-  element(ref: string): { info: ElementInfo; site: string; typed: ReadonlyMap<string, string> } | undefined;
+  element(ref: string): FoundElement | undefined;
 }
 
-/** Words that mark a link as doing something rather than only opening a page. */
+/** Words that mark a link or a control as doing something rather than only showing something. */
 const ACTION_WORDS =
-  /\b(delete|remove|log ?(in|out|off)|sign ?(in|out|up|off)|buy|pay|checkout|purchase|(un)?subscribe|download|cancel|confirm|authorize|approve|register)\b/i;
+  /\b(delete|remove|log ?(in|out|off)|sign ?(in|out|up|off)|buy|pay|checkout|purchase|(un)?subscribe|download|cancel|confirm|authorize|approve|register|send|submit|(un)?follow|(up|down)?vote|(un)?like|add|save|update|transfer|invite|accept|decline|reject|block|revoke|reset|(de)?activate|disable|enable|publish|apply|join|leave|book|donate|redeem|claim)\b/i;
+
+/** Menus and tabs with these names may act too. In an address or a link they mostly name a page to read. */
+const TOGGLE_WORDS = /\b(post|share|order|react|reply)\b/i;
 
 /** Parses an address the way a person types it. Throws, with a reason for the model, when it may never be opened. */
 export function webAddress(raw: string): URL {
@@ -47,9 +63,13 @@ export function webAddress(raw: string): URL {
   return url;
 }
 
-/** The unit of approval: the host with its port. "www." is dropped, since sites redirect between the two. */
+/**
+ * The unit of approval: the host with its port. "www." is dropped, since sites redirect between the two. Plain http on
+ * the internet counts as a site of its own, so a signed-in site isn't opened unencrypted without asking.
+ */
 export function siteOf(url: URL): string {
-  return url.host.replace(/^www\./, "");
+  const host = url.host.replace(/^www\./, "");
+  return url.protocol === "http:" && !isPrivateHost(url.hostname) ? `http://${host}` : host;
 }
 
 /** This computer or its local network, which a page from the internet has no business reaching. */
@@ -69,7 +89,8 @@ function hasActionWord(url: URL): boolean {
   } catch {
     // Not valid percent-encoding; the raw text is checked instead.
   }
-  return ACTION_WORDS.test(text.replace(/[_\W]+/g, " "));
+  // "/cart/addItem" and "/account_delete" read as separate words.
+  return ACTION_WORDS.test(text.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\W]+/g, " "));
 }
 
 const cut = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max)}...` : text);
@@ -107,7 +128,7 @@ export function decideBrowser(name: string, input: unknown, view: BrowserView): 
     case "browser_type": {
       const found = view.element(String(args.ref ?? ""));
       if (!found) return deny("that ref isn't on the page as last read. Read the page again.");
-      return name === "browser_click" ? decideClick(found, view.sites) : decideType(found, args);
+      return name === "browser_click" ? decideClick(found, view.sites) : decideType(found, args, view.sites);
     }
 
     default:
@@ -115,38 +136,77 @@ export function decideBrowser(name: string, input: unknown, view: BrowserView): 
   }
 }
 
-type Found = NonNullable<ReturnType<BrowserView["element"]>>;
-
-function decideClick({ info, site, typed }: Found, sites: ReadonlySet<string>): Decision {
-  const label = `"${cut(info.label) || "unlabeled"}"`;
-  if (info.kind === "file") return deny("uploading files isn't supported.");
-  if (info.download) return deny("downloading files isn't supported.");
-  if (info.submits) {
-    return ask(`submits a form on ${site} with ${label}${filledIn(typed)}`);
-  }
-  if (info.kind === "link" && info.href) {
-    const url = new URL(info.href);
-    const decision = decideAddress(url, sites);
-    if (decision.verdict === "ask") return ask(`the link ${label} ${decision.reason} (${cut(info.href, 200)})`);
-    return ACTION_WORDS.test(info.label) || info.mixed ? ask(`clicks the link ${label} on ${site}`) : decision;
-  }
-  if (info.kind === "field") return allow("focuses a field");
-  if (info.kind === "choice" && info.inForm) return allow("ticks a box in a form");
-  if (info.kind === "toggle" && !info.mixed && !ACTION_WORDS.test(info.label)) return allow("opens a part of the page");
-  // What a button does can't be known from the outside, so the human decides.
-  return ask(`clicks ${label} on ${site}`);
+/**
+ * A link that only opens a page. browser.ts opens its address instead of clicking it, so no script of the page runs on
+ * a click nobody approved.
+ */
+export function opensPageOnly(info: ElementInfo): info is ElementInfo & { href: string } {
+  return (
+    info.kind === "link" &&
+    !!info.href &&
+    !info.mixed &&
+    !ACTION_WORDS.test(info.label) &&
+    !hasActionWord(new URL(info.href))
+  );
 }
 
-/** What a form is about to send, so the human sees more than the button. */
-function filledIn(typed: ReadonlyMap<string, string>): string {
-  const fields = [...typed].map(([field, text]) => `${cut(field, 40)}: "${cut(text, 200)}"`);
+function decideClick(found: FoundElement, sites: ReadonlySet<string>): Decision {
+  const { info, site } = found;
+  const label = quote(info.label || "unlabeled");
+  if (info.kind === "file") return deny("uploading files isn't supported.");
+  if (info.download) return deny("downloading files isn't supported.");
+  if (info.submits) return ask(`submits a form on ${site} with ${label}${filledIn(found)}`);
+  if (info.kind === "link" && info.href) {
+    const decision = decideAddress(new URL(info.href), sites);
+    if (decision.verdict === "ask")
+      return ask(
+        `the link ${label} ${decision.reason} (${cut(info.href, 200)})${opensPageOnly(info) ? "" : filledIn(found)}`,
+      );
+    return opensPageOnly(info) ? decision : ask(`clicks the link ${label} on ${site}${filledIn(found)}`);
+  }
+  // Embedded frames, such as adverts and payment boxes, belong to sites the human may not have approved.
+  if (sites.has(site) && !info.mixed) {
+    if (info.kind === "field") return allow("focuses a field");
+    if (info.kind === "choice" && info.inForm) return allow("ticks a box in a form");
+    if (info.kind === "toggle" && info.label && !ACTION_WORDS.test(info.label) && !TOGGLE_WORDS.test(info.label))
+      return allow("opens a part of the page");
+  }
+  // What a button does can't be known from the outside, so the human decides.
+  return ask(`clicks ${label} on ${site}${filledIn(found)}`);
+}
+
+function decideType(found: FoundElement, args: Record<string, unknown>, sites: ReadonlySet<string>): Decision {
+  const { info, site } = found;
+  if (info.secret) return deny("agents never fill in passwords, card numbers or codes.");
+  if (info.kind !== "field") return deny("that element isn't a text field or a dropdown.");
+  if (args.submit) return ask(`fills in ${quote(info.label)} and submits it on ${site}${filledIn(found)}`);
+  return sites.has(site)
+    ? allow("fills in a field without submitting it")
+    : ask(`fills in ${quote(info.label)} on ${site}, a site inside the page`);
+}
+
+/** What the page is about to send, so the human sees more than the button. */
+function filledIn({ filled }: FoundElement): string {
+  const fields = filled.map(({ label, text }) => `${quote(label || "unlabeled", 40)}: ${quote(text, 1000)}`);
   return fields.length ? `, filled in with ${fields.join(", ")}` : "";
 }
 
-function decideType({ info, site, typed }: Found, args: Record<string, unknown>): Decision {
-  if (info.secret)
-    return deny("agents never fill in passwords, card numbers or codes. Say that the human has to do this step.");
-  if (info.kind !== "field") return deny("that element isn't a text field or a dropdown.");
-  if (args.submit) return ask(`fills in "${cut(info.label)}" and submits it on ${site}${filledIn(typed)}`);
-  return allow("fills in a field without submitting it");
+/** Quoted for an approval card. A page's own quotes are changed, so its text can't pass for ours. */
+function quote(text: string, max = 80): string {
+  const rest = text.length - max;
+  return `"${text.slice(0, max).replaceAll('"', "'")}"${rest > 0 ? ` and ${rest} more characters` : ""}`;
+}
+
+/**
+ * Policy for a run with a browser. Once it has been on the web, what an agent wants to run may come from a page rather
+ * than the task, and a script can reach anything on this computer. So only commands that read run without a yes.
+ */
+export function afterBrowsing(policy: Policy, browsed: () => boolean): Policy {
+  return (root, name, input) => {
+    const decision = policy(root, name, input);
+    const command = String((input as { command?: unknown } | null)?.command ?? "");
+    if (name !== "run_command" || decision.verdict !== "allow" || !browsed() || readOnlyCommand(command))
+      return decision;
+    return ask("runs a command after reading web pages, which could have influenced it");
+  };
 }

@@ -14,10 +14,11 @@ import {
 import fs from "node:fs";
 import path from "node:path";
 import { BrowserSession, type BrowserOptions } from "./browser.js";
+import { afterBrowsing } from "./browserPolicy.js";
 import { claudeEfforts, runClaudeCode, type ClaudeCodeEvent, type Effort } from "./claudeCode.js";
 import { DEFAULT_MODEL } from "./models.js";
 import { runTeam, type AgentResult, type CheckResult, type Phase, type PlanQuestion } from "./orchestrator.js";
-import { decide } from "./policy.js";
+import { decide, type Policy } from "./policy.js";
 import { readOnlyCommand, ROSTER, type Role } from "./roster.js";
 import { runShell } from "./tools.js";
 import { buildWorker, type ApprovalAnswer, type ApprovalRequest, type WorkerEvent } from "./worker.js";
@@ -130,7 +131,11 @@ export function startRun(options: StartRunOptions): RunHandle {
   /** Ends a Claude Code worker mid-turn; Orca's own loop checks `stopped` between turns instead. */
   const stopSignal = new AbortController();
   /** One browser for the whole run, so a fix round finds its tabs again. Starts when a page is first opened. */
-  const session = browser ? new BrowserSession(typeof browser === "object" ? browser : {}) : undefined;
+  const session = browser
+    ? new BrowserSession(typeof browser === "object" ? browser : {})
+    : undefined;
+  /** Pages the Builder read can reach the others through its work and reports, so all of them get the stricter rules. */
+  const careful = (policy: Policy) => (session ? afterBrowsing(policy, () => session.browsed) : policy);
   let wake: (() => void) | null = null;
   /** Open human requests: request id -> its answer; null when the run stopped first. */
   const waiting = new Map<string, (response: string | null) => void>();
@@ -373,7 +378,7 @@ export function startRun(options: StartRunOptions): RunHandle {
         maxTurns: limits.maxTurns,
         maxUsd: limits.maxUsd,
         apiKey,
-        policy: agent.role.policy,
+        policy: careful(agent.role.policy),
         instructions: agent.role.prompt,
         ...(agent.role.effort ? { effort: agent.role.effort } : {}),
         // The other roles only read or test the project; one agent at a time acts on the web.
@@ -460,7 +465,7 @@ export function startRun(options: StartRunOptions): RunHandle {
             await waitWhilePaused();
             if (stopped) break;
             const command = criterion.command!;
-            let decision = decide(ws.root, "run_command", { command });
+            let decision = careful(decide)(ws.root, "run_command", { command });
             // The commands come from the Planner's reply, so one that could change anything is the human's call.
             if (decision.verdict === "allow" && !readOnlyCommand(command) && !approvedChecks.has(command))
               decision = { verdict: "ask", reason: "a check from the plan" };

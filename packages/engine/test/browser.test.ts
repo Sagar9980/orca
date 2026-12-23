@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { createHash } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -47,6 +48,17 @@ beforeAll(async () => {
     const page = await fs.readFile(file, "utf8").catch(() => "<title>A product</title>");
     res.end(page.replaceAll("OTHER_SITE", other));
   });
+  // Just enough of a WebSocket server to see whether anything is sent.
+  servers[1]!.on("upgrade", (req, socket) => {
+    const key = createHash("sha1").update(`${req.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`);
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key.digest("base64")}\r\n\r\n`,
+    );
+    shopLog.push("LIVE connected");
+    // 0x81 starts a text message.
+    socket.on("data", (data) => data[0] === 0x81 && shopLog.push("LIVE message"));
+    socket.on("error", () => {});
+  });
 });
 afterAll(() => servers.forEach((s) => s.close()));
 
@@ -65,7 +77,7 @@ afterEach(async () => {
 
 /** Runs a call the way the gate would after a yes, and expects it to work. */
 async function run(name: string, input: unknown = {}) {
-  const result = await browser.run(name, input);
+  const result = await browser.run(name, input, true);
   expect(result.isError, result.content).toBe(false);
   return result.content;
 }
@@ -145,7 +157,7 @@ describe("browser session", () => {
     const swap = { ref: refOf(page, 'button "Show more"') };
     await run("browser_click", swap);
     // Now it says "Buy now", which nobody approved.
-    expect(await browser.run("browser_click", swap)).toMatchObject({
+    expect(await browser.run("browser_click", swap, true)).toMatchObject({
       isError: true,
       content: expect.stringContaining("changed"),
     });
@@ -171,13 +183,13 @@ describe("Orca's browser profile", () => {
   it("can't be opened by two runs at once, or cleared while open", async () => {
     await run("browser_open", { url: shop });
     const second = start();
-    const result = await second.run("browser_open", { url: shop });
+    const result = await second.run("browser_open", { url: shop }, true);
     expect(result).toMatchObject({ isError: true, content: expect.stringContaining("in use by another run") });
     expect(() => clearProfile(profileDir)).toThrow("open");
     await browser.close();
     expect(profileInUse(profileDir)).toBe(false);
     // The second run can go on once the first is done.
-    expect(await second.run("browser_open", { url: shop })).toMatchObject({ isError: false });
+    expect(await second.run("browser_open", { url: shop }, true)).toMatchObject({ isError: false });
     await second.close();
   });
 
@@ -193,6 +205,51 @@ describe("Orca's browser profile", () => {
       expect(() => clearProfile(dir)).toThrow("isn't a browser profile made by Orca");
     }
     expect(await fs.readdir(theirs)).toEqual(["Cookies"]);
+  });
+});
+
+describe("ways around the gate", () => {
+  const openNotes = async () => {
+    await run("browser_open", { url: `${shop}/notes.html` });
+    await expect.poll(() => shopLog).toContain("LIVE connected");
+    return run("browser_read");
+  };
+
+  it("runs nothing that needs a yes without one", async () => {
+    expect(await browser.run("browser_open", { url: shop })).toMatchObject({ isError: true });
+    const page = await openShop();
+    const sent = await browser.run("browser_click", { ref: refOf(page, 'button "Send message"') });
+    expect(sent).toMatchObject({ isError: true, content: expect.stringContaining("needs the human's yes") });
+    expect(shopLog.some((l) => l.startsWith("POST"))).toBe(false);
+  });
+
+  it("holds what a page sends by itself after a fill, until the human approves an action", async () => {
+    const page = await openNotes();
+    const typed = await browser.run("browser_type", { ref: refOf(page, 'textbox "Note"'), text: "draft" });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const after = await run("browser_tabs", { action: "list" });
+    expect(typed.content + after).toContain("tried to send data by itself");
+    expect(shopLog.filter((l) => /POST|message/.test(l))).toEqual([]);
+    await run("browser_click", { ref: refOf(page, 'button "Save"') });
+    await expect.poll(() => shopLog).toContain("POST /saved draft");
+  });
+
+  it("opens a plain link without running the page's own click code", async () => {
+    const page = await openNotes();
+    const link = await browser.run("browser_click", { ref: refOf(page, 'link "Tea"') });
+    expect(link).toMatchObject({ isError: false, content: expect.stringContaining("/tea.html") });
+    expect(shopLog.some((l) => l.includes("/tracked"))).toBe(false);
+  });
+
+  it("hides codes and tokens, and asks before using another site's part of the page", async () => {
+    const page = await openNotes();
+    expect(page).not.toContain("918273");
+    expect(page).not.toContain("abc123secret");
+    const card = { ref: refOf(page, '"Card"'), text: "x" };
+    expect(browser.decide("browser_type", card)).toMatchObject({
+      verdict: "ask",
+      reason: expect.stringContaining("inside the page"),
+    });
   });
 });
 
@@ -216,7 +273,12 @@ describe("worker with a browser", () => {
       () => toolTurn("browser_screenshot", {}),
       () => endTurn(),
     ];
-    const worker = buildWorker({ root, client: scriptedClient((n) => script[n - 1]!()), browser });
+    const requests: any[] = [];
+    const client = scriptedClient(
+      (n) => script[n - 1]!(),
+      (params) => requests.push(params),
+    );
+    const worker = buildWorker({ root, client, browser });
     const thread = { configurable: { thread_id: "browser" } };
     const asked: string[] = [];
     let input: Parameters<typeof worker.stream>[0] = { messages: [{ role: "user", content: "go" }] };
@@ -240,6 +302,12 @@ describe("worker with a browser", () => {
     const failed = events.filter((e) => e.kind === "tool_result" && e.isError);
     expect(failed).toMatchObject([{ name: "browser_click", content: "Denied by the human." }]);
     expect(shopLog.some((l) => l.startsWith("POST"))).toBe(false);
+    // Old page reads and pictures are cleared by the API, so what we send keeps them all, in the same order.
+    expect(requests).toHaveLength(script.length);
+    for (const request of requests) {
+      expect(request.context_management.edits).toMatchObject([{ type: "clear_tool_uses_20250919" }]);
+      expect(messages.slice(0, request.messages.length)).toEqual(request.messages);
+    }
     // The model gets the picture; the events, which are saved, only say there was one.
     expect(JSON.stringify(messages)).toContain('"media_type":"image/jpeg"');
     expect(events.find((e) => e.kind === "tool_result" && e.name === "browser_screenshot")).not.toHaveProperty("image");
