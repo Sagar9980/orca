@@ -19,6 +19,7 @@ const PLAN: TeamPlan = {
   ],
   criteria: [{ text: "Tests pass", command: "npm test" }, { text: "Code reads well" }],
   questions: [],
+  files: [{ path: "src/cart.js", about: "the cart total" }],
 };
 
 interface Script {
@@ -87,8 +88,15 @@ describe("parsePlan", () => {
   it("fills in what a plan may leave out", () => {
     const parsed = parsePlan('{"agents": [{"role": "builder", "mission": "Do it."}]}');
     expect(parsed).toEqual({
-      plan: { summary: "", agents: [{ role: "builder", mission: "Do it." }], criteria: [], questions: [] },
+      plan: { summary: "", agents: [{ role: "builder", mission: "Do it." }], criteria: [], questions: [], files: [] },
     });
+  });
+
+  it("takes plain file paths, and drops a files list it can't read instead of failing the plan", () => {
+    const plan = (files: string) =>
+      parsePlan(`{"agents": [{"role": "builder", "mission": "Do it."}], "files": ${files}}`);
+    expect(plan('["src/a.js"]')).toMatchObject({ plan: { files: [{ path: "src/a.js", about: "" }] } });
+    expect(plan('"src/a.js"')).toMatchObject({ plan: { files: [] } });
   });
 
   it.each([
@@ -126,6 +134,7 @@ describe("runTeam", () => {
     const [, builder, tester, reviewer] = calls;
     expect(builder!.mission).toBe("Fix total().");
     expect(builder!.brief).toContain("Done when:\n- Tests pass\n- Code reads well");
+    expect(builder!.brief).toContain("- src/cart.js: the cart total");
     expect(tester!.brief).toContain("The Builder reported: builder done.");
     expect(reviewer!.brief).toContain("The Tester reported: tester done.");
     expect(reviewer!.brief).toContain("git diff abc123");

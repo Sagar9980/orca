@@ -2,11 +2,29 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { decideClaudeTool } from "../src/claudeCode.js";
+import { decideClaudeTool, runClaudeCode } from "../src/claudeCode.js";
 import { FIXTURE } from "./helpers.js";
 
 const at = (rel: string) => path.join(FIXTURE, rel);
 const verdict = (name: string, input: unknown) => decideClaudeTool(FIXTURE, name, input).verdict;
+
+describe("runClaudeCode", () => {
+  it("starts no session when the run was stopped before it began", async () => {
+    const events: unknown[] = [];
+    const result = await runClaudeCode({
+      root: FIXTURE,
+      task: "go",
+      maxTurns: 1,
+      commits: false,
+      ask: async () => false,
+      waitWhilePaused: async () => {},
+      signal: AbortSignal.abort(),
+      onEvent: (event) => events.push(event),
+    });
+    expect(result).toMatchObject({ ok: false, text: "Stopped.", turns: 0 });
+    expect(events).toEqual([]);
+  });
+});
 
 describe("Claude Code gate", () => {
   it("allows reads inside the project and denies them outside", () => {

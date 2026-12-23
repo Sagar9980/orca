@@ -30,6 +30,56 @@ async function run(reply: (n: number) => unknown, options: Partial<Parameters<ty
   return { ...first, events, resume: (answers: Record<string, boolean>) => pass(new Command({ resume: answers })) };
 }
 
+describe("request settings", () => {
+  async function firstRequest(model: string, effort?: "medium") {
+    let sent: Record<string, unknown> = {};
+    const client = scriptedClient(
+      () => endTurn(),
+      (params) => (sent = params as Record<string, unknown>),
+    );
+    const worker = buildWorker({ root, client, model, ...(effort ? { effort } : {}) });
+    await worker.invoke(
+      { messages: [{ role: "user", content: "go" }] },
+      { configurable: { thread_id: `r${++threads}` } },
+    );
+    return sent;
+  }
+
+  it("clears old tool results and sends the role's effort, with fallbacks only where the model takes them", async () => {
+    const haiku = await firstRequest("claude-haiku-5-5", "medium");
+    expect(haiku).toMatchObject({
+      output_config: { effort: "medium" },
+      context_management: { edits: [{ type: "clear_tool_uses_20250919" }] },
+      betas: ["context-management-2025-06-27"],
+    });
+    expect(haiku).not.toHaveProperty("fallbacks");
+
+    const opus = await firstRequest("claude-opus-5-5");
+    expect(opus).toMatchObject({
+      output_config: { effort: "high" },
+      betas: ["context-management-2025-06-27", "server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+    });
+  });
+
+  it("clears tool results in steps, so the cached prompt stays the same between clears", async () => {
+    const cleared: number[] = [];
+    const client = scriptedClient(
+      (n) => (n <= 16 ? toolTurn("list_files", { path: ".", depth: n }) : endTurn()),
+      (params) => {
+        const { context_management } = params as { context_management: { edits: { keep: { value: number } }[] } };
+        cleared.push(Math.max(0, cleared.length - context_management.edits[0]!.keep.value));
+      },
+    );
+    await buildWorker({ root, client, maxUsd: 100 }).invoke(
+      { messages: [{ role: "user", content: "go" }] },
+      { configurable: { thread_id: `r${++threads}` }, recursionLimit: 100 },
+    );
+    // One entry per request, which had 0, 1, 2 ... 16 tool results in its history.
+    expect(cleared).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 10, 10]);
+  });
+});
+
 describe("gate", () => {
   it("pauses for asked calls, runs only what was approved, and emits each call once", async () => {
     const calls = [

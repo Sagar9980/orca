@@ -48,6 +48,10 @@ export interface OpenAIClient {
     system: string;
     messages: Anthropic.Beta.BetaMessageParam[];
     onText: (text: string) => void;
+    /** How hard the model reasons. Medium when left out. */
+    effort?: "low" | "medium" | "high";
+    /** One worker's conversation, so OpenAI routes its turns to the same cache. */
+    cacheKey?: string;
   }): Promise<OpenAICompletion>;
 }
 
@@ -271,7 +275,7 @@ export function openaiClient({
 }: { apiKey?: string; maxRetries?: number } = {}): OpenAIClient {
   const key = apiKey || process.env.OPENAI_API_KEY;
   return {
-    async complete({ model, system, messages, onText }) {
+    async complete({ model, system, messages, onText, effort = "medium", cacheKey }) {
       if (!key)
         throw new Error(
           "Set OPENAI_API_KEY, or add an OpenAI key in Account settings.",
@@ -284,7 +288,8 @@ export function openaiClient({
         tool_choice: "auto",
         max_output_tokens: MAX_OUTPUT_TOKENS,
         // Set on purpose rather than left to each model's default. Medium is a fair trade of speed for a tool loop.
-        reasoning: { effort: "medium" },
+        reasoning: { effort },
+        ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
         store: false,
         include: ["reasoning.encrypted_content"],
         stream: true,
