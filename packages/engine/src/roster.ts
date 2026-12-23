@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { decide, type Decision, type Policy } from "./policy.js";
+import type { Effort } from "./worker.js";
 
 // The agents a run can staff, as config: what each one is told, what the gate lets it do, and its share of the run's
 // limits. Role rules sit on top of the base policy in policy.ts and are enforced in the gate, never only in the prompt.
@@ -18,6 +19,8 @@ export interface Role {
   /** Most of the run's remaining budget this role may spend, as a fraction. */
   budgetShare: number;
   maxTurns: number;
+  /** Left out for the Builder, which gets the model's full default. The others read or check and need less thought. */
+  effort?: Effort;
 }
 
 /** Test files and folders across the common layouts (JS/TS, Python, Go, Rust, Ruby). */
@@ -95,13 +98,16 @@ Then reply with only this JSON object, no other text:
  "agents": [{"role": "builder", "mission": "<what to change>"}, {"role": "tester", "mission": "<what to test>"},
             {"role": "reviewer", "mission": "<what to check>"}],
  "criteria": [{"text": "<what must be true when done>", "command": "<shell command that exits 0 only when it holds>"}],
- "questions": [{"prompt": "<a decision only the human can make>", "options": ["<a>", "<b>"], "recommended": "<a>"}]}
+ "questions": [{"prompt": "<a decision only the human can make>", "options": ["<a>", "<b>"], "recommended": "<a>"}],
+ "files": [{"path": "<a file the team will read or change, including its tests>", "about": "<what it holds, briefly>"}]}
 Always include a builder. Leave out the tester when nothing can be tested, and the reviewer for a trivial change. Leave
 out a criterion's command when no command can check it. Ask questions only when the task can't go on without the
-human's answer; usually there are none.`,
+human's answer; usually there are none. List in "files" only the few files that matter, so the others don't explore
+the project again.`,
   policy: readOnly("Planner"),
   budgetShare: 0.1,
   maxTurns: 10,
+  effort: "medium",
 };
 
 const builder: Role = {
@@ -134,6 +140,7 @@ code is wrong, say what is wrong instead of fixing it.`,
   },
   budgetShare: 0.25,
   maxTurns: 20,
+  effort: "medium",
 };
 
 /** The Reviewer only reads, so its verdict is about the Builder's work as it stands. */
@@ -147,6 +154,7 @@ change anything, and Orca runs the tests and checks itself afterwards, so read t
   policy: readOnly("Reviewer"),
   budgetShare: 0.15,
   maxTurns: 10,
+  effort: "medium",
 };
 
 export const ROSTER: Record<RoleId, Role> = { planner, builder, tester, reviewer };

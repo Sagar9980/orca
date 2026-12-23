@@ -17,6 +17,8 @@ interface ModelInfo {
   longPrompt?: { input: number; output: number; cacheRead: number };
   /** Supports the server-side refusal fallback (`fallbacks: "default"`). Anthropic only. */
   fallbacks: boolean;
+  /** Supports context editing (`clear_tool_uses`), which drops old tool results on long runs. Anthropic only. */
+  contextEditing?: boolean;
 }
 
 /** Grok text models, from the published xAI rates. Long context starts at 200k tokens. */
@@ -58,8 +60,22 @@ const grok45 = grok(2, 6, 0.3, { input: 4, output: 12, cacheRead: 0.6 });
 const grok43 = grok(1.25, 2.5, 0.2, { input: 2.5, output: 5, cacheRead: 0.4 });
 
 export const MODELS: Record<string, ModelInfo> = {
-  "claude-opus-5-5": { provider: "anthropic", input: 4, output: 20, cacheRead: 0.2, fallbacks: true },
-  "claude-sonnet-5-5": { provider: "anthropic", input: 2, output: 10, cacheRead: 0.2, fallbacks: true },
+  "claude-opus-5-5": {
+    provider: "anthropic",
+    input: 4,
+    output: 20,
+    cacheRead: 0.2,
+    fallbacks: true,
+    contextEditing: true,
+  },
+  "claude-sonnet-5-5": {
+    provider: "anthropic",
+    input: 2,
+    output: 10,
+    cacheRead: 0.2,
+    fallbacks: true,
+    contextEditing: true,
+  },
   "claude-haiku-5-5": {
     provider: "anthropic",
     input: 0.1,
@@ -68,6 +84,7 @@ export const MODELS: Record<string, ModelInfo> = {
     longPromptOver: 100_000,
     longPrompt: { input: 0.5, output: 2.5, cacheRead: 0.05 },
     fallbacks: false,
+    contextEditing: true,
   },
   "grok-4.7": grok47,
   "grok-4.6": grok47,

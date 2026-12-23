@@ -39,10 +39,14 @@ export const toolTurn = (name: string, input: unknown, id = `call_${Math.random(
 
 export const endTurn = (text = "Done.") => ({ stop_reason: "end_turn", usage, content: [{ type: "text", text }] });
 
-/** A client whose nth reply (from 1) comes from `reply(n)`. Only the one call the worker makes is implemented. */
-export function scriptedClient(reply: (n: number) => unknown): Anthropic {
+/**
+ * A client whose nth reply (from 1) comes from `reply(n)`. Only the one call the worker makes is implemented.
+ * `onRequest` sees what each call sends.
+ */
+export function scriptedClient(reply: (n: number) => unknown, onRequest?: (params: unknown) => void): Anthropic {
   let n = 0;
-  const stream = () => ({
+  const stream = (params: unknown) => ({
+    _: onRequest?.(params),
     on() {
       return this;
     },

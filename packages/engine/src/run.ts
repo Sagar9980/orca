@@ -13,7 +13,7 @@ import {
 } from "@orca/shared";
 import fs from "node:fs";
 import path from "node:path";
-import { runClaudeCode, type ClaudeCodeEvent, type Effort } from "./claudeCode.js";
+import { claudeEfforts, runClaudeCode, type ClaudeCodeEvent, type Effort } from "./claudeCode.js";
 import { DEFAULT_MODEL } from "./models.js";
 import { runTeam, type AgentResult, type CheckResult, type Phase, type PlanQuestion } from "./orchestrator.js";
 import { decide } from "./policy.js";
@@ -333,6 +333,11 @@ export function startRun(options: StartRunOptions): RunHandle {
     message(agent, ORCHESTRATOR, worker, "prompt", task);
     try {
       if (runner === "claude-code") {
+        // The user's pick wins. Otherwise the role's own, so the Planner and Reviewer think less here too, but only on
+        // a model that takes an effort setting.
+        const roleEffort = agent.role.effort;
+        const chosen =
+          effort ?? (roleEffort && (await claudeEfforts(claudeModel)).includes(roleEffort) ? roleEffort : undefined);
         const result = await runClaudeCode({
           root: ws.root,
           task,
@@ -344,7 +349,7 @@ export function startRun(options: StartRunOptions): RunHandle {
           policy: agent.role.policy,
           instructions: agent.role.prompt,
           ...(claudeModel ? { model: claudeModel } : {}),
-          ...(effort ? { effort } : {}),
+          ...(chosen ? { effort: chosen } : {}),
           // Claude Code reports real paths (/private/var on macOS), so compare against the real worktree path.
           onEvent: (event) => onClaudeCodeEvent(fs.realpathSync(ws.root), event),
         });
@@ -361,6 +366,7 @@ export function startRun(options: StartRunOptions): RunHandle {
         apiKey,
         policy: agent.role.policy,
         instructions: agent.role.prompt,
+        ...(agent.role.effort ? { effort: agent.role.effort } : {}),
         ...(client ? { client } : {}),
       });
       const thread = { configurable: { thread_id: `${runId}/${agent.id}` } };
