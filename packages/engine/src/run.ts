@@ -132,7 +132,7 @@ export function startRun(options: StartRunOptions): RunHandle {
   const stopSignal = new AbortController();
   /** One browser for the whole run, so a fix round finds its tabs again. Starts when a page is first opened. */
   const session = browser
-    ? new BrowserSession(typeof browser === "object" ? browser : {})
+    ? new BrowserSession({ askSignIn, ...(typeof browser === "object" ? browser : {}) })
     : undefined;
   /** Pages the Builder read can reach the others through its work and reports, so all of them get the stricter rules. */
   const careful = (policy: Policy) => (session ? afterBrowsing(policy, () => session.browsed) : policy);
@@ -204,6 +204,14 @@ export function startRun(options: StartRunOptions): RunHandle {
       return [call.id, response === "Approved"] as const;
     });
     return Object.fromEntries(await waitOnHuman(agent, asWorker, Promise.all(asked)));
+  }
+
+  /** The browser waits on this while the user signs in by hand. Only the Builder has the browser. */
+  let signIns = 0;
+  async function askSignIn(site: string): Promise<boolean> {
+    const id = `${runId}-signin${++signIns}`;
+    const call = { id, name: "browser_sign_in", input: { site }, reason: "agents never see your password" };
+    return (await askHuman(BUILDER, { calls: [call] }))[id] === true;
   }
 
   /** The plan's questions, as decision cards from Orca. A stopped run takes the recommended answer. */
@@ -704,6 +712,8 @@ function doingText(name: string, input: unknown, root?: string): string {
       return "Collecting data from a web page";
     case "browser_tabs":
       return "Looking at its browser tabs";
+    case "browser_sign_in":
+      return "Waiting for you to sign in";
     case "browser_click":
       return "Clicking on a web page";
     case "browser_type":
@@ -735,6 +745,8 @@ function askText(name: string, input: unknown): string {
     // What is clicked or sent is in the policy's reason, which the card shows next.
     case "browser_click":
       return "Click on the web page?";
+    case "browser_sign_in":
+      return `Sign in to ${str(input, "site")} in Orca's Chrome window, then approve?`;
     case "browser_type":
       return `Type "${str(input, "text")}" and press Enter on the web page?`;
     default:

@@ -43,6 +43,11 @@ beforeAll(async () => {
     shopLog.push(`${req.method} ${req.url} ${body}`.trim());
     if (req.url === "/moved") return res.writeHead(302, { location: `${other}/landing` }).end();
     res.setHeader("content-type", "text/html");
+    if (req.url === "/session") {
+      res.setHeader("set-cookie", "user=ada; Max-Age=3600");
+      return res.end("<title>Signed in</title>");
+    }
+    if (req.url === "/account") return res.end(`<p>${req.headers.cookie ? "Hello Ada" : "Please sign in"}</p>`);
     if (req.url === "/contact") return res.end("<title>Sent</title><p>Thank you</p>");
     const file = path.join(PAGES, req.url === "/" ? "index.html" : req.url!);
     const page = await fs.readFile(file, "utf8").catch(() => "<title>A product</title>");
@@ -180,6 +185,49 @@ describe("browser session", () => {
 });
 
 describe("Orca's browser profile", () => {
+  /** Signs in the way the human would, in the page itself and past the agent's tools. */
+  const signIn = (session: BrowserSession) => async () => {
+    const { page } = (session as any).active;
+    await page.fill("[name=user]", "ada");
+    await page.fill("[name=password]", "hunter2-secret");
+    await page.click("button");
+    await page.waitForURL("**/session");
+    return true;
+  };
+
+  it("waits while the human signs in, and is still signed in next time, until it is cleared", async () => {
+    const asked: string[] = [];
+    browser = start({ askSignIn: (site) => (asked.push(site), signIn(browser)()) });
+    await run("browser_open", { url: `${shop}/login.html` });
+    const page = await run("browser_read");
+    expect(browser.decide("browser_type", { ref: refOf(page, '"Password"'), text: "x" }).verdict).toBe("deny");
+    expect(await run("browser_sign_in")).toContain("The human has signed in. Now on t1");
+    expect(asked).toEqual([new URL(shop).host]);
+    await browser.close();
+
+    browser = start();
+    // Signed in, but the site needs the human's approval again.
+    expect(browser.decide("browser_open", { url: shop }).verdict).toBe("ask");
+    await run("browser_open", { url: `${shop}/account` });
+    expect(await run("browser_read")).toContain("Hello Ada");
+    await browser.close();
+
+    expect(clearProfile(profileDir)).toBe(true);
+    expect(clearProfile(profileDir)).toBe(false);
+    browser = start();
+    await run("browser_open", { url: `${shop}/account` });
+    expect(await run("browser_read")).toContain("Please sign in");
+  });
+
+  it("goes on when the human doesn't sign in, or nobody can", async () => {
+    browser = start({ askSignIn: async () => false });
+    expect(await browser.run("browser_sign_in", {})).toMatchObject({ isError: true });
+    await run("browser_open", { url: `${shop}/login.html` });
+    const declined = await browser.run("browser_sign_in", {});
+    expect(declined).toMatchObject({ isError: true, content: expect.stringContaining("didn't sign in") });
+    expect(await run("browser_read")).toContain("Password");
+  });
+
   it("can't be opened by two runs at once, or cleared while open", async () => {
     await run("browser_open", { url: shop });
     const second = start();
@@ -330,6 +378,32 @@ describe("worker with a browser", () => {
     const { messages } = await worker.invoke(new Command({ resume: { c2: true } }), thread);
     expect(JSON.stringify(messages)).toContain("an earlier browser action in this turn failed");
     expect(shopLog.some((l) => l.startsWith("POST"))).toBe(false);
+  });
+
+  it("asks the human to sign in with a card, and carries on after it", async () => {
+    const script = [
+      toolTurn("browser_open", { url: `${shop}/login.html` }),
+      toolTurn("browser_sign_in", {}),
+      endTurn("Signed in."),
+    ];
+    const prompts: string[] = [];
+    const handle = startRun({
+      runId: "web2",
+      title: "Sign in to the shop",
+      project: await testRepo(),
+      maxUsd: 1,
+      browser: { headless: true, profileDir },
+      client: scriptedClient((n) => script[n - 1]),
+      onEvent(e) {
+        if (e.type !== "human.requested") return;
+        prompts.push(e.request.prompt);
+        const answer = { runId: e.runId, requestId: e.request.id, response: "Approved" };
+        setTimeout(() => handle.send({ type: "human.respond", ...answer }), 5);
+      },
+    });
+    await handle.done;
+    expect(prompts).toEqual([expect.stringContaining("Open "), expect.stringContaining("Sign in to 127.0.0.1")]);
+    expect(prompts[1]).toContain("agents never see your password");
   });
 
   it("asks through the run's approval cards", async () => {

@@ -124,6 +124,10 @@ export function decideBrowser(name: string, input: unknown, view: BrowserView): 
     case "browser_screenshot":
       return allow("only looks at open pages");
 
+    // The tool itself waits for the human, and names the site to them.
+    case "browser_sign_in":
+      return allow("hands the browser to the human");
+
     case "browser_click":
     case "browser_type": {
       const found = view.element(String(args.ref ?? ""));
@@ -177,7 +181,8 @@ function decideClick(found: FoundElement, sites: ReadonlySet<string>): Decision 
 
 function decideType(found: FoundElement, args: Record<string, unknown>, sites: ReadonlySet<string>): Decision {
   const { info, site } = found;
-  if (info.secret) return deny("agents never fill in passwords, card numbers or codes.");
+  if (info.secret)
+    return deny("agents never fill in passwords, card numbers or codes. To sign in, use browser_sign_in.");
   if (info.kind !== "field") return deny("that element isn't a text field or a dropdown.");
   if (args.submit) return ask(`fills in ${quote(info.label)} and submits it on ${site}${filledIn(found)}`);
   return sites.has(site)

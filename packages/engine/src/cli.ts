@@ -103,7 +103,7 @@ console.log(`  ${model}, budget $${maxUsd}, up to ${maxTurns} turns\n`);
 if (ws.dirty)
   console.log("  Note: the repo has uncommitted changes. They stay untouched and aren't part of this run.\n");
 
-const browser = values.browser ? new BrowserSession() : undefined;
+const browser = values.browser ? new BrowserSession({ askSignIn }) : undefined;
 const worker = buildWorker({ root: ws.root, model, maxTurns, maxUsd, apiKey: process.env[keyName], browser });
 const thread = { configurable: { thread_id: runId } };
 const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -159,6 +159,11 @@ async function askHuman(request: ApprovalRequest): Promise<ApprovalAnswer> {
     answers[call.id] = /^y(es)?$/i.test(reply.trim());
   }
   return answers;
+}
+
+async function askSignIn(site: string): Promise<boolean> {
+  const reply = await rl.question(`\n? Sign in to ${site} in Orca's Chrome window. Signed in? [y/N] `).catch(() => "");
+  return /^y(es)?$/i.test(reply.trim());
 }
 
 function print(event: WorkerEvent) {
