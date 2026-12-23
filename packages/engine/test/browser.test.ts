@@ -1,12 +1,14 @@
 import fs from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "@langchain/langgraph";
 import { openHumanRequests, replay, type RunEvent } from "@orca/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { BrowserSession } from "../src/browser.js";
+import { BrowserSession, type BrowserOptions } from "../src/browser.js";
+import { clearProfile, prepareProfile, profileInUse } from "../src/browserProfile.js";
 import { startRun } from "../src/run.js";
 import { buildWorker, type ApprovalRequest, type WorkerEvent } from "../src/worker.js";
 import { endTurn, scriptedClient, testRepo, toolTurn, usage } from "./helpers.js";
@@ -49,11 +51,17 @@ beforeAll(async () => {
 afterAll(() => servers.forEach((s) => s.close()));
 
 let browser: BrowserSession;
-beforeEach(() => {
-  browser = new BrowserSession({ headless: true });
+let profileDir: string;
+const start = (options: BrowserOptions = {}) => new BrowserSession({ headless: true, profileDir, ...options });
+beforeEach(async () => {
+  profileDir = path.join(await fs.mkdtemp(path.join(os.tmpdir(), "orca-profile-")), "profile");
+  browser = start();
   shopLog.length = otherLog.length = 0;
 });
-afterEach(() => browser.close());
+afterEach(async () => {
+  await browser.close();
+  await fs.rm(path.dirname(profileDir), { recursive: true, force: true, maxRetries: 5 });
+});
 
 /** Runs a call the way the gate would after a yes, and expects it to work. */
 async function run(name: string, input: unknown = {}) {
@@ -159,6 +167,35 @@ describe("browser session", () => {
   });
 });
 
+describe("Orca's browser profile", () => {
+  it("can't be opened by two runs at once, or cleared while open", async () => {
+    await run("browser_open", { url: shop });
+    const second = start();
+    const result = await second.run("browser_open", { url: shop });
+    expect(result).toMatchObject({ isError: true, content: expect.stringContaining("in use by another run") });
+    expect(() => clearProfile(profileDir)).toThrow("open");
+    await browser.close();
+    expect(profileInUse(profileDir)).toBe(false);
+    // The second run can go on once the first is done.
+    expect(await second.run("browser_open", { url: shop })).toMatchObject({ isError: false });
+    await second.close();
+  });
+
+  it("is the user's alone, and never someone else's folder", async () => {
+    prepareProfile(profileDir);
+    expect((await fs.stat(profileDir)).mode & 0o777).toBe(0o700);
+    const theirs = path.join(path.dirname(profileDir), "theirs");
+    await fs.mkdir(theirs);
+    await fs.writeFile(path.join(theirs, "Cookies"), "");
+    await fs.symlink(theirs, path.join(path.dirname(profileDir), "link"));
+    for (const dir of [theirs, path.join(path.dirname(profileDir), "link")]) {
+      expect(() => prepareProfile(dir)).toThrow("isn't a browser profile made by Orca");
+      expect(() => clearProfile(dir)).toThrow("isn't a browser profile made by Orca");
+    }
+    expect(await fs.readdir(theirs)).toEqual(["Cookies"]);
+  });
+});
+
 describe("worker with a browser", () => {
   it("does a whole task through the gate on the scripted model", async () => {
     const root = await testRepo();
@@ -235,7 +272,7 @@ describe("worker with a browser", () => {
       title: "Look at the shop",
       project: await testRepo(),
       maxUsd: 1,
-      browser: "headless",
+      browser: { headless: true, profileDir },
       client: scriptedClient((n) => script[n - 1]),
       onEvent(e) {
         events.push(e);

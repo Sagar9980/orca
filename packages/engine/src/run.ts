@@ -13,7 +13,7 @@ import {
 } from "@orca/shared";
 import fs from "node:fs";
 import path from "node:path";
-import { BrowserSession } from "./browser.js";
+import { BrowserSession, type BrowserOptions } from "./browser.js";
 import { claudeEfforts, runClaudeCode, type ClaudeCodeEvent, type Effort } from "./claudeCode.js";
 import { DEFAULT_MODEL } from "./models.js";
 import { runTeam, type AgentResult, type CheckResult, type Phase, type PlanQuestion } from "./orchestrator.js";
@@ -81,10 +81,10 @@ export interface StartRunOptions {
    */
   team?: boolean;
   /**
-   * true: the Builder gets a web browser of its own, in a fresh profile closed with the run. Only for the "loop" runner
-   * on a Claude model for now. "headless" hides its window, for tests.
+   * true: the Builder gets Orca's web browser, closed with the run. Only for the "loop" runner on a Claude model for
+   * now. Tests pass options for a hidden window and a throwaway profile.
    */
-  browser?: boolean | "headless";
+  browser?: boolean | BrowserOptions;
   /** The user's key for `model`'s provider. Never put in events, prompts or logs. */
   apiKey?: string;
   /** Pass `fakeClient()` to try runs without spending anything. */
@@ -130,7 +130,7 @@ export function startRun(options: StartRunOptions): RunHandle {
   /** Ends a Claude Code worker mid-turn; Orca's own loop checks `stopped` between turns instead. */
   const stopSignal = new AbortController();
   /** One browser for the whole run, so a fix round finds its tabs again. Starts when a page is first opened. */
-  const session = browser ? new BrowserSession({ headless: browser === "headless" }) : undefined;
+  const session = browser ? new BrowserSession(typeof browser === "object" ? browser : {}) : undefined;
   let wake: (() => void) | null = null;
   /** Open human requests: request id -> its answer; null when the run stopped first. */
   const waiting = new Map<string, (response: string | null) => void>();
