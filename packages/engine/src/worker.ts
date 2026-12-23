@@ -104,17 +104,27 @@ export interface WorkerOptions {
 
 export type Effort = "low" | "medium" | "high";
 
+/** The newest tool results are always kept; older ones are cleared this many at a time. */
+const KEEP_TOOL_RESULTS = 5;
+const CLEAR_STEP = 5;
+
 /**
  * Once a Claude prompt passes `trigger` tokens, the API drops the oldest tool results (file reads, test output) and
- * keeps the last `keep`. It happens server-side, so our history and its thinking blocks stay untouched. Each clear
- * rewrites the cache, so it waits until there is enough to clear to be worth it.
+ * keeps the last `keep`. It happens server-side, so our history and its thinking blocks stay untouched.
+ * Clearing breaks the prompt cache, and every turn sends the whole history again. With a fixed `keep` one more result
+ * could be cleared each turn, rewriting the cache each time. So `keep` grows between clears, which keeps the cleared
+ * part, and the cache after it, the same for `CLEAR_STEP` calls.
  */
-const CLEAR_OLD_TOOL_RESULTS = {
-  type: "clear_tool_uses_20250919" as const,
-  trigger: { type: "input_tokens" as const, value: 40_000 },
-  keep: { type: "tool_uses" as const, value: 5 },
-  clear_at_least: { type: "input_tokens" as const, value: 15_000 },
-};
+function clearOldToolResults(messages: Anthropic.Beta.BetaMessageParam[]) {
+  const total = messages.reduce((n, message) => n + toolCalls(message).length, 0);
+  const cleared = Math.floor(Math.max(0, total - KEEP_TOOL_RESULTS) / CLEAR_STEP) * CLEAR_STEP;
+  return {
+    type: "clear_tool_uses_20250919" as const,
+    trigger: { type: "input_tokens" as const, value: 40_000 },
+    keep: { type: "tool_uses" as const, value: Math.max(KEEP_TOOL_RESULTS, total - cleared) },
+    clear_at_least: { type: "input_tokens" as const, value: 15_000 },
+  };
+}
 
 const SYSTEM_PROMPT = `You are a software engineer working in a project folder through tools.
 Read the code and run the tests before changing anything, make the smallest change that fixes the problem, and run the
@@ -243,7 +253,7 @@ export function buildWorker({
       cache_control: { type: "ephemeral" },
       // Each setting goes only to models listed as taking it in models.ts; Haiku has no server-side refusal fallback,
       // and sending a setting a model doesn't take is an error.
-      ...(info.contextEditing ? { context_management: { edits: [CLEAR_OLD_TOOL_RESULTS] } } : {}),
+      ...(info.contextEditing ? { context_management: { edits: [clearOldToolResults(messages)] } } : {}),
       ...(betas.length ? { betas } : {}),
       ...(info.fallbacks ? { fallbacks: "default" as const } : {}),
     });

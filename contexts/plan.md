@@ -232,7 +232,8 @@ does its own caching and compaction.
       role is still open.
 - [x] The Planner returns the files that matter (`files` in the plan); every other agent's brief starts from them.
 - [x] Clear old tool results on long Claude runs with the API's context editing (`clear_tool_uses`, past 40k input
-      tokens, keeping the last 5). Server-side, so thinking blocks stay valid. Compaction for very long runs is still open.
+      tokens, keeping the last 5 to 9 so the cache isn't rewritten every turn). Server-side, so thinking blocks stay
+      valid. Compaction for very long runs is still open.
 - [ ] Project memory and a repo map in the cached system prompt, built once and updated as the code changes.
 - [x] `prompt_cache_key` on OpenAI calls, one per worker conversation.
 

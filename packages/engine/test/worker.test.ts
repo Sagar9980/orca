@@ -61,6 +61,23 @@ describe("request settings", () => {
       fallbacks: "default",
     });
   });
+
+  it("clears tool results in steps, so the cached prompt stays the same between clears", async () => {
+    const cleared: number[] = [];
+    const client = scriptedClient(
+      (n) => (n <= 16 ? toolTurn("list_files", { path: ".", depth: n }) : endTurn()),
+      (params) => {
+        const { context_management } = params as { context_management: { edits: { keep: { value: number } }[] } };
+        cleared.push(Math.max(0, cleared.length - context_management.edits[0]!.keep.value));
+      },
+    );
+    await buildWorker({ root, client, maxUsd: 100 }).invoke(
+      { messages: [{ role: "user", content: "go" }] },
+      { configurable: { thread_id: `r${++threads}` }, recursionLimit: 100 },
+    );
+    // One entry per request, which had 0, 1, 2 ... 16 tool results in its history.
+    expect(cleared).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 10, 10]);
+  });
 });
 
 describe("gate", () => {
