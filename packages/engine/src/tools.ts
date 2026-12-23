@@ -258,7 +258,8 @@ function untrackGroup(group: number) {
   if (runningGroups.size === 0) stopListening();
 }
 
-function safeEnv(): NodeJS.ProcessEnv {
+/** Also what the browser starts with. */
+export function safeEnv(): NodeJS.ProcessEnv {
   const keep = ["PATH", "HOME", "LANG", "TERM", "TMPDIR", "SHELL", "USER"];
   return Object.fromEntries(keep.filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
 }
