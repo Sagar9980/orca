@@ -73,6 +73,23 @@ describe("tools", () => {
     expect(content).toMatch(/src\/cart\.js:\d+:/);
   });
 
+  it("searches files too long to read at once, and cuts long lines around the match", async () => {
+    await fs.writeFile(path.join(root, "large.txt"), "x\n".repeat(100_000) + "needle\n");
+    expect((await run("search", { pattern: "needle", path: "large.txt" })).content).toBe("large.txt:100001: needle");
+
+    await fs.writeFile(path.join(root, "one-line.js"), "x".repeat(150_000) + "needle" + "x".repeat(150_000));
+    const { content } = await run("search", { pattern: "needle", path: "one-line.js" });
+    expect(content).toMatch(/^one-line\.js:1: \.\.\.x+needlex+\.\.\.$/);
+    expect(content.length).toBeLessThan(600);
+  });
+
+  it("says which files were too large to search", async () => {
+    await fs.writeFile(path.join(root, "huge.log"), "x".repeat(10_000_001));
+    expect((await run("search", { pattern: "needle", path: "huge.log" })).content).toBe(
+      "(no matches)\n[not searched, over 10000000 bytes: huge.log]",
+    );
+  });
+
   it("edits one exact match, and creates new files only when they don't exist", async () => {
     await run("edit_file", { path: "new.txt", old_string: "", new_string: "one two" });
     expect((await run("edit_file", { path: "new.txt", old_string: "", new_string: "again" })).isError).toBe(true);

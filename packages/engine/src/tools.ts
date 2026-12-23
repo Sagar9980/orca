@@ -13,6 +13,10 @@ const DEFAULT_READ_LINES = 2_000;
 const MAX_OUTPUT_CHARS = 20_000;
 const MAX_LIST_ENTRIES = 500;
 const MAX_SEARCH_MATCHES = 200;
+/** Larger files are skipped by `search`, which then says so. */
+const MAX_SEARCH_BYTES = 10_000_000;
+/** A matching line longer than this (minified code, data) is cut around the match. */
+const MAX_MATCH_CHARS = 500;
 const COMMAND_TIMEOUT_MS = 60_000;
 const SKIP_DIRS = new Set([".git", "node_modules", "dist"]);
 
@@ -131,6 +135,7 @@ const handlers: { [K in ToolName]: (root: string, input: z.infer<(typeof schemas
     const re = new RegExp(pattern);
     const start = await insideRoot(root, rel);
     const matches: string[] = [];
+    const skipped: string[] = [];
     async function visit(p: string) {
       if (matches.length >= MAX_SEARCH_MATCHES) return;
       const stat = await fs.stat(p);
@@ -138,16 +143,23 @@ const handlers: { [K in ToolName]: (root: string, input: z.infer<(typeof schemas
         for (const name of await fs.readdir(p)) if (!SKIP_DIRS.has(name)) await visit(path.join(p, name));
         return;
       }
-      if (stat.size > MAX_READ_BYTES) return;
-      const lines = (await fs.readFile(p, "utf8")).split("\n");
-      lines.forEach((line, i) => {
-        if (matches.length < MAX_SEARCH_MATCHES && re.test(line)) {
-          matches.push(`${path.relative(root, p)}:${i + 1}: ${line}`);
-        }
+      if (stat.size > MAX_SEARCH_BYTES) {
+        skipped.push(path.relative(root, p));
+        return;
+      }
+      const text = await fs.readFile(p, "utf8");
+      if (text.includes("\0")) return; // Binary, such as an image.
+      text.split("\n").forEach((line, i) => {
+        if (matches.length >= MAX_SEARCH_MATCHES) return;
+        const at = line.search(re);
+        if (at >= 0) matches.push(`${path.relative(root, p)}:${i + 1}: ${cutAround(line, at)}`);
       });
     }
     await visit(start);
-    return matches.length ? matches.join("\n") : "(no matches)";
+    const found = matches.length ? matches.join("\n") : "(no matches)";
+    if (!skipped.length) return found;
+    const more = skipped.length > 10 ? ` and ${skipped.length - 10} more` : "";
+    return `${found}\n[not searched, over ${MAX_SEARCH_BYTES} bytes: ${skipped.slice(0, 10).join(", ")}${more}]`;
   },
 
   async edit_file(root, { path: rel, old_string, new_string }) {
@@ -171,6 +183,14 @@ const handlers: { [K in ToolName]: (root: string, input: z.infer<(typeof schemas
     return (await runShell(root, command)).text;
   },
 };
+
+/** The part of a long line around its match, so one minified line can't fill the context. */
+function cutAround(line: string, at: number): string {
+  if (line.length <= MAX_MATCH_CHARS) return line;
+  const from = Math.max(0, at - 100);
+  const to = from + MAX_MATCH_CHARS;
+  return `${from > 0 ? "..." : ""}${line.slice(from, to)}${to < line.length ? "..." : ""}`;
+}
 
 /**
  * Runs a shell command in `root` with a timeout, an output limit and no secrets in its environment. `text` is the
