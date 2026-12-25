@@ -459,7 +459,7 @@ export class BrowserSession {
         headless: this.options.headless ?? false,
         // Off unless asked for, and these are pages from the internet.
         chromiumSandbox: true,
-        env: safeEnv() as Record<string, string>,
+        env: { ...safeEnv(), ...desktopEnv() } as Record<string, string>,
         viewport: VIEWPORT,
         acceptDownloads: false,
         // Service workers could make requests that `checkRequest` never sees.
@@ -771,6 +771,13 @@ export class BrowserSession {
     const title = await tab.page.title().catch(() => "");
     return `${tab.id} ${url}${title ? ` "${title.slice(0, 100)}"` : ""}`;
   }
+}
+
+/** What Chrome needs to open a window: the screen on Linux, the system's folders on Windows. */
+function desktopEnv(): NodeJS.ProcessEnv {
+  const linux = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
+  const windows = ["SystemRoot", "SystemDrive", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramData", "TEMP", "TMP"];
+  return Object.fromEntries([...linux, ...windows].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
 }
 
 function notApproved(what: string, url: URL): string {
