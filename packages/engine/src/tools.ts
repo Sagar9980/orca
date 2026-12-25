@@ -322,3 +322,19 @@ export function safeEnv(): NodeJS.ProcessEnv {
   const keep = ["PATH", "HOME", "LANG", "TERM", "TMPDIR", "SHELL", "USER"];
   return Object.fromEntries(keep.filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
 }
+
+/** A tool result as its text and its pictures (data URLs), for APIs that take the two apart. */
+export function resultParts(content: Anthropic.Beta.BetaToolResultBlockParam["content"] = ""): {
+  text: string;
+  images: string[];
+} {
+  if (typeof content === "string") return { text: content, images: [] };
+  const text: string[] = [];
+  const images: string[] = [];
+  for (const block of content) {
+    if (block.type === "text") text.push(block.text);
+    else if (block.type === "image" && block.source.type === "base64")
+      images.push(`data:${block.source.media_type};base64,${block.source.data}`);
+  }
+  return { text: text.join("\n"), images };
+}

@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Usage } from "./models.js";
-import { toolDefinitions } from "./tools.js";
+import { resultParts, toolDefinitions } from "./tools.js";
 
 // The Grok worker call. xAI's chat completions API is OpenAI-shaped, so this file translates the Anthropic
 // message list the rest of the loop already stores, and translates the reply back into the same blocks.
@@ -61,8 +61,11 @@ interface GrokToolCall {
   function: { name: string; arguments: string };
 }
 
+type GrokPicture = { type: "image_url"; image_url: { url: string } };
+
 type GrokMessage =
-  | { role: "system" | "user"; content: string }
+  | { role: "system" | "user" | "assistant"; content: string }
+  | { role: "user"; content: GrokPicture[] }
   | { role: "assistant"; content: string | null; tool_calls?: GrokToolCall[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
@@ -116,18 +119,17 @@ export function toGrokMessages(messages: Anthropic.Beta.BetaMessageParam[]): Gro
       .map((block) => block.text)
       .join("");
     if (text) out.push({ role: "user", content: text });
+    // A tool message only takes text, so a tool's pictures follow in a user message, after every result of the turn.
+    const pictures: GrokPicture[] = [];
     for (const block of blocks) {
       if (block.type !== "tool_result") continue;
-      const content = typeof block.content === "string" ? block.content : resultText(block.content);
+      const { text: content, images } = resultParts(block.content);
       out.push({ role: "tool", tool_call_id: block.tool_use_id, content });
+      pictures.push(...images.map((url) => ({ type: "image_url" as const, image_url: { url } })));
     }
+    if (pictures.length) out.push({ role: "user", content: pictures });
   }
   return out;
-}
-
-/** A tool result's text. A picture is left out: a tool message can't carry one, and as text it costs a fortune. */
-function resultText(blocks: Exclude<Anthropic.Beta.BetaToolResultBlockParam["content"], string> = []): string {
-  return blocks.map((block) => (block.type === "text" ? block.text : `[${block.type} not shown]`)).join("\n");
 }
 
 interface Assembled {

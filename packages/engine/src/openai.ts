@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Usage } from "./models.js";
-import { toolDefinitions } from "./tools.js";
+import { resultParts, toolDefinitions } from "./tools.js";
 
 // The OpenAI worker call, on the Responses API. The rest of the loop stores Anthropic-shaped messages, so this file
 // translates them into Responses input items and the reply back into the same blocks.
@@ -47,6 +47,8 @@ export interface OpenAIClient {
     model: string;
     system: string;
     messages: Anthropic.Beta.BetaMessageParam[];
+    /** What the model may call. The project tools when left out. */
+    tools?: Anthropic.Beta.BetaTool[];
     onText: (text: string) => void;
     /** How hard the model reasons. Medium when left out. */
     effort?: "low" | "medium" | "high";
@@ -62,15 +64,17 @@ interface ReasoningItem {
   encrypted_content?: string | null;
 }
 
+type OutputPart = { type: "input_text"; text: string } | { type: "input_image"; image_url: string };
+
 type InputItem =
   | { role: "user" | "assistant"; content: string }
   | { type: "function_call"; call_id: string; name: string; arguments: string }
-  | { type: "function_call_output"; call_id: string; output: string }
+  | { type: "function_call_output"; call_id: string; output: string | OutputPart[] }
   | ReasoningItem;
 
 /** Responses function tools, from the same definitions the Anthropic worker sends. Flat, unlike chat completions. */
-export function openaiTools() {
-  return toolDefinitions.map((tool) => {
+export function openaiTools(tools: Anthropic.Beta.BetaTool[] = toolDefinitions) {
+  return tools.map((tool) => {
     const parameters = { ...(tool.input_schema as Record<string, unknown>) };
     delete parameters.$schema;
     // Strict mode would require every property and no optional fields, which the tool schemas don't follow.
@@ -121,14 +125,16 @@ export function toResponsesInput(
           arguments: JSON.stringify(block.input ?? {}),
         });
       } else if (block.type === "tool_result") {
-        const output =
-          typeof block.content === "string"
-            ? block.content
-            : JSON.stringify(block.content ?? "");
+        const { text: result, images } = resultParts(block.content);
         out.push({
           type: "function_call_output",
           call_id: block.tool_use_id,
-          output,
+          output: images.length
+            ? [
+                { type: "input_text", text: result },
+                ...images.map((image_url) => ({ type: "input_image" as const, image_url })),
+              ]
+            : result,
         });
       }
     }
@@ -275,7 +281,7 @@ export function openaiClient({
 }: { apiKey?: string; maxRetries?: number } = {}): OpenAIClient {
   const key = apiKey || process.env.OPENAI_API_KEY;
   return {
-    async complete({ model, system, messages, onText, effort = "medium", cacheKey }) {
+    async complete({ model, system, messages, tools, onText, effort = "medium", cacheKey }) {
       if (!key)
         throw new Error(
           "Set OPENAI_API_KEY, or add an OpenAI key in Account settings.",
@@ -284,7 +290,7 @@ export function openaiClient({
         model,
         instructions: system,
         input: toResponsesInput(messages),
-        tools: openaiTools(),
+        tools: openaiTools(tools),
         tool_choice: "auto",
         max_output_tokens: MAX_OUTPUT_TOKENS,
         // Set on purpose rather than left to each model's default. Medium is a fair trade of speed for a tool loop.

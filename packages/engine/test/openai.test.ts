@@ -63,6 +63,23 @@ describe("OpenAI message translation", () => {
     ]);
   });
 
+  it("sends a tool's picture inside its result", () => {
+    const source = { type: "base64" as const, media_type: "image/jpeg" as const, data: "AAAA" };
+    const content = [{ type: "text" as const, text: "Screenshot." }, { type: "image" as const, source }];
+    expect(
+      toResponsesInput([{ role: "user", content: [{ type: "tool_result", tool_use_id: "c1", content }] }]),
+    ).toEqual([
+      {
+        type: "function_call_output",
+        call_id: "c1",
+        output: [
+          { type: "input_text", text: "Screenshot." },
+          { type: "input_image", image_url: "data:image/jpeg;base64,AAAA" },
+        ],
+      },
+    ]);
+  });
+
   it("leaves out a stored block that isn't a reasoning item", () => {
     const items = toResponsesInput([
       {

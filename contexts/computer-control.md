@@ -41,7 +41,7 @@ request, plus each screenshot, so the browser tools stay first choice for anythi
 - [x] Rules in `src/browserPolicy.ts`, applied by the same gate node as every other tool.
 - [x] `buildWorker({ browser })`, `startRun({ browser: true })` (Builder only), and `--browser` on the CLI.
 - [x] Offline tests: real headless Chrome on local pages, with the scripted model.
-- [ ] One real run on Claude, to see how well the model uses the tools.
+- [ ] One real run per provider, to see how well each model uses the tools.
 
 ### Phase 2: Useful every day
 
@@ -55,8 +55,7 @@ request, plus each screenshot, so the browser tools stay first choice for anythi
 - [ ] Approve a kind of action on a site once, so "Load more" isn't asked every time.
 - [ ] Downloads and uploads, each with a yes, into a folder of the run's own.
 - [ ] Compare with Claude's browser toolset on a few eval tasks.
-- [x] Grok models (`fix --browser --model grok-4.3`), on page text only: no screenshots.
-- [ ] OpenAI models.
+- [x] The same tools, screenshots included, on Claude, Grok and OpenAI models (`fix --browser --model grok-4.3`).
 
 ### Phase 3: Signed-in browsing
 

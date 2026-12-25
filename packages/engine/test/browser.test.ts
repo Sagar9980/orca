@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Command } from "@langchain/langgraph";
 import { openHumanRequests, replay, type RunEvent } from "@orca/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { BrowserSession, type BrowserOptions } from "../src/browser.js";
+import { BrowserSession, browserToolDefinitions, type BrowserOptions } from "../src/browser.js";
 import { clearProfile, prepareProfile, profileInUse } from "../src/browserProfile.js";
 import { startRun } from "../src/run.js";
 import { buildWorker, type ApprovalRequest, type WorkerEvent } from "../src/worker.js";
@@ -361,29 +361,54 @@ describe("worker with a browser", () => {
     expect(events.find((e) => e.kind === "tool_result" && e.name === "browser_screenshot")).not.toHaveProperty("image");
   });
 
-  it("works on Grok through the same gate, without screenshots", async () => {
+  /** One scripted reply as each API would stream it, and what its request says back. */
+  const otherApis = {
+    "grok-4.3": {
+      reply(calls: any[]) {
+        const tool_calls = calls.map((b, index) => ({
+          index,
+          id: b.id,
+          function: { name: b.name, arguments: JSON.stringify(b.input) },
+        }));
+        return {
+          choices: [{ delta: { tool_calls }, finish_reason: calls.length ? "tool_calls" : "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        };
+      },
+      toolNames: (request: any) => request.tools.map((t: any) => t.function.name),
+    },
+    "gpt-6-luna": {
+      reply(calls: any[]) {
+        const output = calls.map((b) => ({
+          type: "function_call",
+          call_id: b.id,
+          name: b.name,
+          arguments: JSON.stringify(b.input),
+        }));
+        const response = { status: "completed", output, usage: { input_tokens: 10, output_tokens: 5 } };
+        return { type: "response.completed", response };
+      },
+      toolNames: (request: any) => request.tools.map((t: any) => t.name),
+    },
+  };
+
+  it.each(Object.entries(otherApis))("gives %s the same tools, gate and pictures as Claude", async (model, api) => {
     const requests: any[] = [];
-    const script = [toolTurn("browser_open", { url: shop }), toolTurn("browser_read", {}), endTurn("Read it.")];
-    const chunk = (message: any) => {
-      const calls = message.content.filter((b: any) => b.type === "tool_use");
-      const tool_calls = calls.map((b: any, index: number) => ({
-        index,
-        id: b.id,
-        function: { name: b.name, arguments: JSON.stringify(b.input) },
-      }));
-      return {
-        choices: [{ delta: { tool_calls }, finish_reason: calls.length ? "tool_calls" : "stop" }],
-        usage: { prompt_tokens: 10, completion_tokens: 5 },
-      };
-    };
+    const script = [
+      toolTurn("browser_open", { url: shop }),
+      toolTurn("browser_read", {}),
+      toolTurn("browser_screenshot", {}),
+      endTurn("Read it."),
+    ];
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async (_url: string, init: RequestInit) => {
       requests.push(JSON.parse(String(init.body)));
-      return new Response(`data: ${JSON.stringify(chunk(script[requests.length - 1]))}\n\ndata: [DONE]\n`);
+      const calls = (script[requests.length - 1] as any).content.filter((b: any) => b.type === "tool_use");
+      return new Response(`data: ${JSON.stringify(api.reply(calls))}\n\ndata: [DONE]\n\n`);
     }) as typeof fetch;
     try {
-      const worker = buildWorker({ root: await testRepo(), model: "grok-4.3", apiKey: "test-key", browser });
-      const thread = { configurable: { thread_id: "grok" } };
+      const worker = buildWorker({ root: await testRepo(), model, apiKey: "test-key", browser });
+      const thread = { configurable: { thread_id: model } };
       await worker.invoke({ messages: [{ role: "user", content: "go" }] }, thread);
       const [pending] = (await worker.getState(thread)).tasks.flatMap((t) => t.interrupts);
       const { calls } = pending!.value as ApprovalRequest;
@@ -394,10 +419,9 @@ describe("worker with a browser", () => {
     } finally {
       globalThis.fetch = realFetch;
     }
-    const names = requests[0].tools.map((t: any) => t.function.name);
-    expect(names).toContain("browser_read");
-    expect(names).not.toContain("browser_screenshot");
-    expect(requests[2].messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("Your list") });
+    expect(api.toolNames(requests[0])).toEqual(expect.arrayContaining(browserToolDefinitions.map((t) => t.name)));
+    expect(JSON.stringify(requests[2])).toContain("Your list");
+    expect(JSON.stringify(requests[3])).toContain('"data:image/jpeg;base64,');
   });
 
   it("shows what a turn fills in before it sends it, and sends nothing when a step fails", async () => {

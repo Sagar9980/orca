@@ -82,8 +82,8 @@ export interface StartRunOptions {
    */
   team?: boolean;
   /**
-   * true: the Builder gets Orca's web browser, closed with the run. Only for the "loop" runner on a Claude or
-   * Grok model for now. Tests pass options for a hidden window and a throwaway profile.
+   * true: the Builder gets Orca's web browser, closed with the run. Works on every model, but only with the
+   * "loop" runner for now. Tests pass options for a hidden window and a throwaway profile.
    */
   browser?: boolean | BrowserOptions;
   /** The user's key for `model`'s provider. Never put in events, prompts or logs. */
