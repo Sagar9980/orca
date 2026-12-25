@@ -76,7 +76,8 @@ export function siteOf(url: URL): string {
 
 /** This computer or its local network, which a page from the internet has no business reaching. */
 export function isPrivateHost(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, "");
+  // A name may end in a dot: "localhost." is this computer too.
+  const host = hostname.replace(/^\[|\]$|\.$/g, "");
   return (
     /^(localhost|.*\.(localhost|local|internal))$/i.test(host) ||
     /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(host) ||

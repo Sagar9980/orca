@@ -143,6 +143,7 @@ describe("browser policy", () => {
     expect(siteOf(webAddress("localhost:3000/x"))).toBe("localhost:3000");
     for (const host of ["localhost", "127.0.0.1", "10.0.0.1", "192.168.1.1", "172.20.0.1", "169.254.169.254", "[::1]"])
       expect(isPrivateHost(host), host).toBe(true);
+    expect(isPrivateHost("localhost.")).toBe(true);
     for (const host of ["example.com", "172.15.0.1", "8.8.8.8", "[2606:4700::1111]"])
       expect(isPrivateHost(host), host).toBe(false);
   });
