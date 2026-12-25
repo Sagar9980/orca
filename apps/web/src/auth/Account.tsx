@@ -4,7 +4,6 @@ import { Badge } from "../components/ui/badge";
 import { Button, buttonVariants } from "../components/ui/button";
 import {
   bridgeError,
-  desktop,
   type ClaudeLoginStatus,
   type DesktopBridge,
   type KeyStatus,
@@ -64,6 +63,50 @@ const tag = "ml-2 px-[7px] py-[3px] align-[2px]";
 
 const PROVIDER_LABEL: Record<string, string> = { credential: "Email and password", github: "GitHub", google: "Google" };
 
+/** The desktop app's settings: what agents run on. There is no account to manage, everything is on this computer. */
+export function Settings({ bridge }: { bridge: DesktopBridge }) {
+  return (
+    <div className="mx-auto max-w-[980px]">
+      <PageHeader />
+      <main className="flex flex-col gap-[18px] py-7">
+        <div>
+          <span className="eyebrow">Settings</span>
+          <h1 className="mt-1.5 mb-1 font-display text-[clamp(28px,3vw,38px)] leading-[1.05] font-[750] tracking-[-0.03em]">
+            What agents run on
+          </h1>
+          <p className="text-muted-foreground">
+            Your projects, runs and keys are kept on this computer. Orca needs no account.
+          </p>
+        </div>
+        <ClaudeCodeSection bridge={bridge} />
+        {APIKeySections.map((section) => (
+          <ApiKeySection key={section.provider} bridge={bridge} {...section} />
+        ))}
+      </main>
+    </div>
+  );
+}
+
+function PageHeader({ children }: { children?: ReactNode }) {
+  return (
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+      <Link
+        to="/"
+        className="flex items-center gap-2.5 font-display text-xl leading-none font-bold tracking-[-0.02em] text-foreground no-underline [&_svg]:size-[26px] [&_svg]:text-primary"
+      >
+        <OrcaMark />
+        Orca
+      </Link>
+      <div className="flex flex-wrap gap-2">
+        <Link to="/" className={buttonVariants({ variant: "outline" })}>
+          Back to console
+        </Link>
+        {children}
+      </div>
+    </header>
+  );
+}
+
 export function Account({ session }: { session: SessionData }) {
   const { query } = useLocation();
   const [banner] = useState<Note>(() =>
@@ -90,23 +133,11 @@ export function Account({ session }: { session: SessionData }) {
 
   return (
     <div className="mx-auto max-w-[980px]">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
-        <Link
-          to="/"
-          className="flex items-center gap-2.5 font-display text-xl leading-none font-bold tracking-[-0.02em] text-foreground no-underline [&_svg]:size-[26px] [&_svg]:text-primary"
-        >
-          <OrcaMark />
-          Orca
-        </Link>
-        <div className="flex flex-wrap gap-2">
-          <Link to="/" className={buttonVariants({ variant: "outline" })}>
-            Back to console
-          </Link>
-          <Button variant="outline" onClick={signOut}>
-            Sign out
-          </Button>
-        </div>
-      </header>
+      <PageHeader>
+        <Button variant="outline" onClick={signOut}>
+          Sign out
+        </Button>
+      </PageHeader>
 
       <main className="flex flex-col gap-[18px] py-7">
         <div>
@@ -119,23 +150,6 @@ export function Account({ session }: { session: SessionData }) {
         {banner && <Notice tone={banner.tone}>{banner.text}</Notice>}
 
         <ProfileSection session={session} />
-        {desktop && <ClaudeCodeSection bridge={desktop} />}
-        {APIKeySections.map((section) => {
-          if (desktop) {
-            return (
-              <ApiKeySection
-                key={section.title}
-                bridge={desktop}
-                title={section.title}
-                description={section.description}
-                apiKeyLink={section.apiKeyLink}
-                provider={section.provider}
-                placeholder={section.placeholder}
-              />
-            );
-          }
-          return null;
-        })}
         <EmailSection session={session} />
         <PasswordSection hasPassword={hasPassword} email={session.user.email} />
         <MethodsSection accounts={accounts} reload={loadAccounts} />

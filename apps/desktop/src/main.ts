@@ -8,15 +8,28 @@ import {
   type IpcMainInvokeEvent,
   type WebContents,
 } from "electron";
-import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { clearActiveModel, keyStatus, listModels, removeKey, saveKey, saveModel } from "./apiKey";
+import { closeDb, db } from "./db";
 import { initRepo, inspectFolder, isDirectory } from "./folders";
-import { attachRun, claudeLogin, commandRun, landRun, loadDevKey, runChanges, startRun, stopAllRuns } from "./runs";
+import { closeOpenRuns, importOldRuns } from "./history";
+import { PAGE_URL, registerPageScheme, servePage } from "./page";
+import { addProject, createRun, listProjects, removeProject } from "./projects";
+import {
+  attachRun,
+  claudeLogin,
+  commandRun,
+  landRun,
+  loadDevKey,
+  runChanges,
+  startRun,
+  stopAllRuns,
+  stopRuns,
+} from "./runs";
+import { useShellPath } from "./shellPath";
 
-const DEV_URL = process.env.ORCA_DEV_URL;
+/** The Vite dev server. An installed app only ever shows its own page. */
+const DEV_URL = app.isPackaged ? undefined : process.env.ORCA_DEV_URL;
 const IS_MAC = process.platform === "darwin";
 
 /** The app icon, used for the dock in development and for windows on Windows and Linux. */
@@ -42,7 +55,7 @@ function applyChrome() {
   }
 }
 
-/** Folders the user picked in the system dialog this session. Only these can be changed (git init). */
+/** Folders the user picked in the system dialog this session. Only these can be changed (git init) or added. */
 const pickedFolders = new Set<string>();
 
 /** The windows Orca opened. createWindow keeps each one on Orca's page. */
@@ -50,7 +63,7 @@ const orcaWindows = new WeakSet<WebContents>();
 
 function isOrcaUrl(url: string): boolean {
   if (DEV_URL) return url.startsWith(new URL(DEV_URL).origin + "/");
-  return url.startsWith("file://");
+  return url.startsWith(PAGE_URL);
 }
 
 /** Only Orca's own page may use the bridge: the top frame of an Orca window, never an iframe or another page. */
@@ -70,32 +83,7 @@ function guard<A extends unknown[], R>(handler: (event: IpcMainInvokeEvent, ...a
   };
 }
 
-/** A random id kept in the app's data folder, so the server can tell this computer's folders apart. */
-function deviceId(): string {
-  const file = path.join(app.getPath("userData"), "device.json");
-  try {
-    const saved = JSON.parse(readFileSync(file, "utf8")) as { id?: unknown };
-    if (typeof saved.id === "string" && saved.id.length >= 8) return saved.id;
-  } catch {
-    // First launch, or the file is unreadable: make a new id.
-  }
-  const id = randomUUID();
-  writeFileSync(file, JSON.stringify({ id }));
-  return id;
-}
-
-function deviceName(): string {
-  return os.hostname().replace(/\.local$/, "") || "This computer";
-}
-
 function registerBridge() {
-  const id = deviceId();
-
-  ipcMain.handle(
-    "orca:device",
-    guard(() => ({ id, name: deviceName(), platform: process.platform })),
-  );
-
   ipcMain.handle(
     "orca:choose-folder",
     guard(async (event) => {
@@ -128,6 +116,27 @@ function registerBridge() {
       if (!(await initRepo(folder))) throw new Error("git init failed. Check that git is installed.");
       return inspectFolder(folder);
     }),
+  );
+
+  // Projects and their runs, in the local database.
+  ipcMain.handle(
+    "orca:projects-list",
+    guard(() => listProjects()),
+  );
+  ipcMain.handle(
+    "orca:projects-add",
+    guard(async (_event, folder: unknown) => {
+      if (typeof folder !== "string" || !pickedFolders.has(folder)) throw new Error("Choose the folder first.");
+      return addProject(await inspectFolder(folder));
+    }),
+  );
+  ipcMain.handle(
+    "orca:projects-remove",
+    guard((_event, id: unknown) => stopRuns(removeProject(id))),
+  );
+  ipcMain.handle(
+    "orca:runs-create",
+    guard((_event, projectId: unknown, input: unknown) => createRun(projectId, input)),
   );
 
   // The page's theme: "light" or "dark" when the user picked one, "system" to follow the OS.
@@ -241,8 +250,6 @@ function createWindow() {
   // The bridge trusts whatever page this window shows, so it never leaves Orca's page
   // (e.g. for a file dropped onto it). Web links open in the browser instead.
   win.webContents.on("will-navigate", (event, url) => {
-    // In dev, social sign-in goes to the provider and back in this window; fromOrca still checks the origin.
-    if (DEV_URL && /^https?:\/\//.test(url)) return;
     event.preventDefault();
     openInBrowser(url);
   });
@@ -251,14 +258,20 @@ function createWindow() {
     return { action: "deny" };
   });
 
-  if (DEV_URL) {
-    win.loadURL(DEV_URL);
-  } else {
-    win.loadFile(path.join(__dirname, "../../web/dist/index.html"));
-  }
+  void win.loadURL(DEV_URL ?? PAGE_URL);
 }
 
+registerPageScheme();
 if (DEV_URL) loadDevKey();
+
+// One Orca at a time: a second one would take the first one's runs for crashed. Opening it again shows the first.
+const isFirst = app.requestSingleInstanceLock();
+if (!isFirst) app.exit();
+app.on("second-instance", () => {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (win?.isMinimized()) win.restore();
+  win?.focus();
+});
 
 // Give running agents a moment to stop and commit their work to their branches before the app exits.
 let quitting = false;
@@ -269,10 +282,35 @@ app.on("before-quit", (event) => {
   void stopAllRuns().finally(() => app.quit());
 });
 
-app.whenReady().then(() => {
+app.on("will-quit", closeDb);
+
+/** Opens the database and brings it up to date. Without it nothing works, so a failure says so and quits. */
+function openData(): boolean {
+  try {
+    db();
+  } catch (err) {
+    const file = path.join(app.getPath("userData"), "orca.sqlite");
+    dialog.showErrorBox("Orca couldn't open its data", `${file}\n\n${err instanceof Error ? err.message : err}`);
+    app.exit(1);
+    return false;
+  }
+  try {
+    importOldRuns();
+    closeOpenRuns();
+  } catch (err) {
+    // Only old runs are affected; the import is tried again next time.
+    console.warn("Orca: couldn't tidy up saved runs:", err);
+  }
+  return true;
+}
+
+void app.whenReady().then(async () => {
   // A packaged app gets its icon from the bundle; in development the dock would show Electron's.
   if (IS_MAC && !app.isPackaged) app.dock?.setIcon(ICON);
   nativeTheme.on("updated", applyChrome);
+  if (!isFirst || !openData()) return;
+  if (app.isPackaged) await useShellPath();
+  servePage(app.isPackaged ? path.join(app.getAppPath(), "web") : path.join(__dirname, "../../web/dist"));
   registerBridge();
   createWindow();
 

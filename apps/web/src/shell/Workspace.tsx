@@ -13,7 +13,7 @@ import { formatClock } from "../lib/labels";
 import { RUN_TONE } from "../lib/tones";
 import { cn } from "../lib/utils";
 import { Link, navigate } from "../router";
-import { rerun, saveRunStatus, takeStartOnOpen, willStartOnOpen } from "../projects/store";
+import { rerun, showRunStatus, takeStartOnOpen, willStartOnOpen } from "../projects/store";
 import { createDemoSource } from "../run/demoSource";
 import { createDesktopSource } from "../run/desktopSource";
 import { useRun } from "../run/useRun";
@@ -65,10 +65,10 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
   useEffect(() => {
     if (autoStart && takeStartOnOpen(run.id)) send({ type: "run.create", idea: run.title });
   }, [autoStart, send]);
-  // Report each status change of a real run, so the run list is right after a reload. The demo isn't saved.
+  // Keep the run list in step with a real run. The demo leaves it alone.
   const liveStatus = state?.run.status;
   useEffect(() => {
-    if (folder && liveStatus && liveStatus !== run.status) void saveRunStatus(project.id, run.id, liveStatus);
+    if (folder && liveStatus && liveStatus !== run.status) showRunStatus(project.id, run.id, liveStatus);
   }, [folder, liveStatus]);
 
   // Uncommitted work in the project, checked before a run starts: the agent works from the last commit.

@@ -4,7 +4,6 @@ import { Notice } from "../auth/ui";
 import { Boot } from "../components/Boot";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
-import { ApiError } from "../lib/api";
 import { bridgeError, desktop } from "../lib/desktop";
 import { readPref, writePref } from "../lib/hooks";
 import { addLocalProject, refreshProjects, useProjects } from "../projects/store";
@@ -21,7 +20,8 @@ export type ShellRoute =
 
 interface Props {
   route: ShellRoute;
-  user: { name: string; email: string };
+  /** Null in the desktop app, which needs no account. */
+  user: { name: string; email: string } | null;
   onToggleTheme: () => void;
 }
 
@@ -39,7 +39,7 @@ function useMedia(query: string): boolean {
   return match;
 }
 
-/** Signed-in app: projects sidebar on the left, the current screen on the right. */
+/** The app: projects sidebar on the left, the current screen on the right. */
 export function Shell({ route, user, onToggleTheme }: Props) {
   const { projects, loaded } = useProjects();
   const narrow = useMedia(NARROW);
@@ -65,8 +65,8 @@ export function Shell({ route, user, onToggleTheme }: Props) {
   useEffect(() => {
     if (query.get("verified") !== "1") return;
     clearQuery("verified");
-    showToast(`Your email is verified. Welcome to Orca, ${user.name.split(" ")[0] || "there"}.`);
-  }, [query, showToast, user.name]);
+    showToast(`Your email is verified. Welcome to Orca, ${user?.name.split(" ")[0] || "there"}.`);
+  }, [query, showToast, user?.name]);
 
   // Close the mobile drawer whenever the screen changes.
   const routeKey = JSON.stringify(route);
@@ -120,16 +120,12 @@ export function Shell({ route, user, onToggleTheme }: Props) {
     }
 
     try {
-      const project = await addLocalProject(folder);
-      showToast(`Added ${project.name}.`);
+      const { project, existed } = await addLocalProject(folder);
+      if (existed) showToast(`This folder is already the project ${project.name}.`, "info");
+      else showToast(`Added ${project.name}.`);
       return project;
     } catch (err) {
-      if (err instanceof ApiError && err.code === "exists" && typeof err.body.slug === "string") {
-        showToast(err.message, "info");
-        navigate(`/p/${err.body.slug}`);
-      } else {
-        showToast(err instanceof Error ? err.message : "Couldn't add the folder.", "error");
-      }
+      showToast(err instanceof Error ? err.message : "Couldn't add the folder.", "error");
       return null;
     }
   }, [showToast]);

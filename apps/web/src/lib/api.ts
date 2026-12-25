@@ -1,6 +1,4 @@
-import { DEVICE_HEADER } from "@orca/shared";
 import { API_URL } from "../auth/client";
-import { getDevice } from "./desktop";
 
 export class ApiError extends Error {
   constructor(
@@ -13,13 +11,11 @@ export class ApiError extends Error {
   }
 }
 
-/** JSON request to the Orca server with the session cookie (and, in the desktop app, this device's id). */
+/** JSON request to the Orca server with the session cookie. Only for a browser: the desktop app has no server. */
 export async function api<T>(path: string, { method = "GET", body }: { method?: string; body?: unknown } = {}): Promise<T> {
   const headers: Record<string, string> = {};
   // Only send a content type with a body: Fastify rejects an empty JSON body.
   if (body !== undefined) headers["content-type"] = "application/json";
-  const device = await getDevice();
-  if (device) headers[DEVICE_HEADER] = device.id;
 
   let res: Response;
   try {
