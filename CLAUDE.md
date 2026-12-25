@@ -44,12 +44,14 @@ pnpm monorepo, TypeScript everywhere.
   are in `src/components/ui` (`Button`, `Input`, `Badge`), built with `cva` and `cn()`. Use tokens, not hex colors.
   `components.json` lets `pnpm dlx shadcn@latest add <name>` add shadcn components. Runs come through the `RunSource` interface: `src/run/desktopSource.ts` for real runs
   in the desktop app when the project's folder is on this computer, else the scripted demo (`src/run/demoSource.ts`).
-- `apps/server`: Fastify + Drizzle/Postgres + Better Auth. Projects, machines, project folders, runs.
-- `apps/desktop`: Electron. Picks local folders and runs the engine in the main process (`src/runs.ts`); the page
+- `apps/server`: Fastify + Drizzle/Postgres + Better Auth. Projects, machines, project folders, runs. Only the web app in
+  a browser uses it; the desktop app needs no server, database or account.
+- `apps/desktop`: Electron. Keeps projects, runs and run history in `orca.sqlite` in its data folder (`src/db.ts`,
+  `src/projects.ts`, `src/history.ts`). Picks local folders and runs the engine in the main process (`src/runs.ts`); the page
   reaches it only through `src/preload.ts`, and every IPC call is checked with `fromOrca` in `src/main.ts`. Runs use
   the user's own Claude Code login first (`claude auth login`; `packages/engine/src/claudeCode.ts` drives it through
   the Claude Agent SDK, with Orca's policy in a `PreToolUse` hook and approvals in `canUseTool`), else the user's
-  Anthropic key is saved from the Account page, encrypted with `safeStorage` (`src/apiKey.ts`); the page only sees
+  Anthropic key is saved from the Settings page, encrypted with `safeStorage` (`src/apiKey.ts`); the page only sees
   its last four characters. In development `packages/engine/.env` is the fallback; `pnpm dev:fake`
   (`ORCA_FAKE_MODEL=1`) runs agents on scripted model replies for free.
 - `apps/marketing`: Next.js landing page. Read `apps/marketing/AGENTS.md` before editing it.
@@ -63,7 +65,10 @@ refused (`engineStrict` in `pnpm-workspace.yaml`).
 - `pnpm typecheck`: typecheck every package.
 - `pnpm test`: Vitest. Engine tests (`packages/engine/test/`) run offline on scripted model replies and throwaway git
   repos, so they cost nothing; `pnpm --filter @orca/engine test:watch` while working on the engine.
-- `pnpm --filter @orca/server db:generate` / `db:migrate`: Drizzle migrations.
+- `pnpm package`: installers in `apps/desktop/release` (`--mac dmg --arm64` for one). Unsigned for now. Start any build
+  on a throwaway data folder with `--user-data-dir=<folder>`.
+- `pnpm --filter @orca/server db:generate` / `db:migrate`: the server's Drizzle migrations.
+  `pnpm --filter @orca/desktop db:generate`: the desktop app's, which run by themselves when it opens.
 - Env: copy `apps/server/.env.example` and `apps/web/.env.example` to `.env`. Never commit `.env`.
 
 ## Conventions
