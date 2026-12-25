@@ -18,6 +18,8 @@ export interface ElementInfo {
   submits: boolean;
   /** A password, card or one-time code field. */
   secret: boolean;
+  /** Part of a code editor. Any part stands for the whole editor. */
+  editor?: true;
   /** Holds other controls, so a click may land on one of those instead. */
   mixed: boolean;
   /** A link that opens a new tab. */

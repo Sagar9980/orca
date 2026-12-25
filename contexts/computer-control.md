@@ -55,6 +55,7 @@ request, plus each screenshot, so the browser tools stay first choice for anythi
 - [ ] Approve a kind of action on a site once, so "Load more" isn't asked every time.
 - [ ] Downloads and uploads, each with a yes, into a folder of the run's own.
 - [ ] Compare with Claude's browser toolset on a few eval tasks.
+- [x] Typing into code editors (Monaco, CodeMirror, Ace), as a paste that leaves the clipboard alone.
 - [x] The same tools, screenshots included, on Claude, Grok and OpenAI models (`fix --browser --model grok-4.3`).
 
 ### Phase 3: Signed-in browsing

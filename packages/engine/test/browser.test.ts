@@ -49,7 +49,7 @@ beforeAll(async () => {
     }
     if (req.url === "/account") return res.end(`<p>${req.headers.cookie ? "Hello Ada" : "Please sign in"}</p>`);
     if (req.url === "/contact") return res.end("<title>Sent</title><p>Thank you</p>");
-    const file = path.join(PAGES, req.url === "/" ? "index.html" : req.url!);
+    const file = path.join(PAGES, req.url === "/" ? "index.html" : req.url!.split("?")[0]!);
     const page = await fs.readFile(file, "utf8").catch(() => "<title>A product</title>");
     res.end(page.replaceAll("OTHER_SITE", other));
   });
@@ -132,6 +132,32 @@ describe("browser session", () => {
     expect(shopLog.filter((l) => l.startsWith("POST"))).toEqual([]);
     expect(await run("browser_click", send)).toContain('"Sent"');
     expect(shopLog.find((l) => l.startsWith("POST"))).toContain("name=Ada&topic=Delivery");
+  });
+
+  it("replaces the code in a code editor from any part of it, and says when it can't", async () => {
+    const open = async (address: string) => {
+      await browser.run("browser_open", { url: `${shop}/${address}` }, true);
+      return (await browser.run("browser_read", {})).content;
+    };
+    const text = "function debounce(fn) {\n  return fn;\n}";
+    const page = await open("editor.html");
+    const line = { ref: refOf(page, "// TODO"), text };
+    expect(browser.decide("browser_type", line)).toMatchObject({ verdict: "allow" });
+    expect(await browser.run("browser_type", line)).toEqual({ content: 'Filled in "Code editor".', isError: false });
+    expect(browser.decide("browser_click", { ref: refOf(page, "Not an editor") })).toMatchObject({ verdict: "ask" });
+    const button = { ref: refOf(page, 'button "Run checks"') };
+    // The human sees the code before it is sent.
+    expect(browser.decide("browser_click", button)).toMatchObject({
+      verdict: "ask",
+      reason: expect.stringContaining("return fn;"),
+    });
+    await browser.run("browser_click", button, true);
+    const after = (await browser.run("browser_read", {})).content;
+    expect(after).toContain(`Checked ${encodeURIComponent(text)}`);
+
+    const locked = await open("editor.html?readonly");
+    const result = await browser.run("browser_type", { ref: refOf(locked, "// TODO"), text });
+    expect(result).toMatchObject({ isError: true, content: expect.stringContaining("read-only") });
   });
 
   it("opens, lists, switches and closes tabs", async () => {

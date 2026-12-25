@@ -1,5 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import type { BrowserContext, Frame, Page, Request, Route, WebSocketRoute } from "playwright-core";
+import type { BrowserContext, Frame, Locator, Page, Request, Route, WebSocketRoute } from "playwright-core";
 import { z } from "zod";
 import {
   decideBrowser,
@@ -23,6 +23,10 @@ const MAX_PAGE_CHARS = 30_000;
 const ACTION_TIMEOUT_MS = 5_000;
 const LOAD_TIMEOUT_MS = 20_000;
 const VIEWPORT = { width: 1280, height: 800 };
+/** Monaco (VS Code's editor), CodeMirror 6 and 5, and Ace: what holds each one, and the field that takes its typing. */
+const CODE_EDITORS = ".monaco-editor, .cm-editor, .CodeMirror, .ace_editor";
+const EDITOR_FIELDS = ".native-edit-context, .cm-content, textarea.inputarea, .CodeMirror textarea, .ace_text-input";
+
 /** Fields blacked out in screenshots, as close to `SECRET_HINT` as a selector gets. */
 const SECRET_FIELDS = [
   "input[type=password]",
@@ -86,7 +90,8 @@ const descriptions: Record<BrowserToolName, string> = {
   browser_read:
     "Read the active tab as an outline of its text and controls. Each element has a ref to click or type into; refs last until the next read or page load.",
   browser_click: "Click an element. Buttons and forms usually need the human's approval.",
-  browser_type: "Fill in a text field or pick from a dropdown. Several fields can be filled in one turn.",
+  browser_type:
+    "Fill in a text field or pick from a dropdown. Several fields can be filled in one turn. In a code editor, give the ref of any part of it and the whole code: it replaces everything there. Editors show only the lines in view, so scroll through long code before replacing it.",
   browser_scroll:
     "Scroll the active tab. browser_read already covers the whole page, so this is only for pages that load more as you scroll.",
   browser_screenshot:
@@ -328,7 +333,8 @@ export class BrowserSession {
       // Many pages save or send as you type; until the human approves an action, this one can't.
       tab.held = true;
       tab.filled.set(playwrightRef, { label: info.label, text });
-      if (isDropdown) await field.selectOption({ label: text }, { timeout: ACTION_TIMEOUT_MS });
+      if (info.editor) await this.typeInEditor(tab.page, field, text);
+      else if (isDropdown) await field.selectOption({ label: text }, { timeout: ACTION_TIMEOUT_MS });
       else await field.fill(text, { timeout: ACTION_TIMEOUT_MS });
       if (!submit) return `Filled in "${info.label}".`;
       tab.held = false;
@@ -604,7 +610,8 @@ export class BrowserSession {
   }
 
   private look(page: Page, playwrightRef: string): Promise<ElementInfo> {
-    return page.getByRef(playwrightRef).evaluate(describeElement, SECRET_HINT, { timeout: ACTION_TIMEOUT_MS });
+    const words = { secretHint: SECRET_HINT, editors: CODE_EDITORS };
+    return page.getByRef(playwrightRef).evaluate(describeElement, words, { timeout: ACTION_TIMEOUT_MS });
   }
 
   /** The element behind a ref, but only if it is still what the gate judged: the page may have changed since. */
@@ -617,6 +624,46 @@ export class BrowserSession {
     if (JSON.stringify(live) !== JSON.stringify(element.info)) throw new Error(stale);
     this.active = element.tab;
     return element;
+  }
+
+  /**
+   * Code editors keep the code to themselves: the field behind one is hidden and holds little of it, so setting the
+   * field's value does nothing. This selects all and pastes, since typed code gets the editor's own indents and closing
+   * brackets on top. The paste carries the text itself, so the user's clipboard isn't touched.
+   */
+  private async typeInEditor(page: Page, part: Locator, text: string) {
+    const focused = await part.evaluate(
+      (node: any, [editors, fields]) => {
+        const field = node.closest(editors)?.querySelector(fields);
+        field?.focus();
+        return !!field;
+      },
+      [CODE_EDITORS, EDITOR_FIELDS] as const,
+      { timeout: ACTION_TIMEOUT_MS },
+    );
+    if (!focused) throw new Error("Couldn't find where to type in that code editor.");
+    // The part itself may be redrawn away by the typing, so what follows holds on to the editor.
+    const editor = await part.evaluateHandle((node: any, editors) => node.closest(editors), CODE_EDITORS);
+    await page.keyboard.press("ControlOrMeta+a");
+    if (text)
+      await editor.evaluate(
+        (el: any, [fields, value]) => {
+          const { DataTransfer, ClipboardEvent } = el.ownerDocument.defaultView;
+          const clipboardData = new DataTransfer();
+          clipboardData.setData("text/plain", value);
+          const paste = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+          el.querySelector(fields).dispatchEvent(paste);
+        },
+        [EDITOR_FIELDS, text] as const,
+      );
+    else await page.keyboard.press("Delete");
+    // A read-only editor ignores typing without a word. The cursor is at the end, so the last line is in view.
+    const last = text.trim().split("\n").pop()!.replace(/\s/g, "");
+    for (let tries = 0; tries < 20; tries++) {
+      if ((await editor.evaluate((el: any) => el.innerText)).replace(/\s/g, "").includes(last)) return;
+      await page.waitForTimeout(100);
+    }
+    throw new Error("The code editor didn't take the text. It may be read-only.");
   }
 
   /** Waits for what a click or Enter set off, and moves to a tab it opened. Returns where the browser is now. */
@@ -707,17 +754,23 @@ function isTopFrame(request: Request): boolean {
  * Runs inside the page. A click on part of a control counts as a click on the control, so it is judged as the closest
  * one around the element. Helpers can't be named functions: the compiler wraps those in code the page doesn't have.
  */
-function describeElement(node: any, secretHint: string): ElementInfo {
+function describeElement(node: any, { secretHint, editors }: { secretHint: string; editors: string }): ElementInfo {
   const around = node.closest(
     "a[href], button, input, select, textarea, summary, label, [contenteditable=''], [contenteditable=true], [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=radio], [role=switch], [onclick]",
   );
-  const el = (around?.tagName === "LABEL" && around.control) || around || node;
+  // An editor's text and its hidden field count as the editor. A button in or around one is still a button.
+  const editor = node.closest(editors);
+  const inEditor =
+    !!editor && (!around || (editor.contains(around) && (around.isContentEditable || around.matches("textarea"))));
+  const el = inEditor ? editor : (around?.tagName === "LABEL" && around.control) || around || node;
   const tag: string = el.tagName;
   const type: string = tag === "INPUT" || tag === "BUTTON" ? el.type : "";
   const role: string = el.getAttribute("role") ?? "";
   const isButton = tag === "BUTTON" || ["submit", "image", "button", "reset"].includes(type);
   const isWebLink = tag === "A" && /^https?:/.test(el.href) && !(el.getAttribute("href") ?? "#").startsWith("#");
   const label: string = (
+    // Not its text, which changes with every edit.
+    (inEditor ? "Code editor" : "") ||
     el.getAttribute("aria-label") ||
     [...(el.labels ?? [])].map((l: any) => l.innerText).join(" ") ||
     (tag === "SELECT" || tag === "TEXTAREA" || el.isContentEditable ? "" : el.innerText) ||
@@ -734,6 +787,7 @@ function describeElement(node: any, secretHint: string): ElementInfo {
   // A switch or a pressed button changes something, unlike a menu that opens.
   const setsState = role === "switch" || el.hasAttribute("aria-pressed") || el.hasAttribute("aria-checked");
   const isField =
+    inEditor ||
     tag === "SELECT" ||
     tag === "TEXTAREA" ||
     el.isContentEditable ||
@@ -767,6 +821,7 @@ function describeElement(node: any, secretHint: string): ElementInfo {
       (type === "password" ||
         /^(cc-|one-time-code|current-password|new-password)/.test(el.getAttribute("autocomplete") ?? "") ||
         new RegExp(secretHint, "i").test(hints)),
+    ...(inEditor ? { editor: true as const } : {}),
     // A label's text sits beside its control, not around it, so only the control's own content counts.
     mixed: !isField && !!el.querySelector("a[href], button, input, select, textarea, [role=button], [onclick]"),
     newTab: tag === "A" && el.target === "_blank",
