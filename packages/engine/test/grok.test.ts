@@ -29,6 +29,25 @@ describe("Grok message translation", () => {
     ]);
   });
 
+  it("shows a tool's pictures after all the results of the turn", () => {
+    const source = { type: "base64" as const, media_type: "image/jpeg" as const, data: "AAAA" };
+    const content = [{ type: "text" as const, text: "Screenshot." }, { type: "image" as const, source }];
+    const messages = toGrokMessages([
+      {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "c1", content },
+          { type: "tool_result", tool_use_id: "c2", content: "done" },
+        ],
+      },
+    ]);
+    expect(messages).toEqual([
+      { role: "tool", tool_call_id: "c1", content: "Screenshot." },
+      { role: "tool", tool_call_id: "c2", content: "done" },
+      { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } }] },
+    ]);
+  });
+
   it("drops an empty assistant turn, which the API would reject", () => {
     const messages = toGrokMessages([
       { role: "user", content: "go" },

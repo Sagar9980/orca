@@ -10,7 +10,7 @@ import {
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { decide, SECRETS_FILE, type Decision, type Policy } from "./policy.js";
+import { decide, SECRETS_FILE, touchesBrowserProfile, type Decision, type Policy } from "./policy.js";
 import { roleText } from "./roster.js";
 
 // A worker that runs the user's own Claude Code through the Claude Agent SDK, signed in with `claude auth login`.
@@ -173,6 +173,7 @@ function describeLogin(account: AccountInfo, executable: string | null): ClaudeL
 /** Orca's policy for Claude Code's tools. Paths must stay inside the project; the rest maps to `policy` (a role's). */
 export function decideClaudeTool(root: string, name: string, input: unknown, policy: Policy = decide): Decision {
   const args = (input ?? {}) as Record<string, unknown>;
+  if (touchesBrowserProfile(input)) return { verdict: "deny", reason: "Denied: that is Orca's browser profile." };
   const target = typeof args.file_path === "string" ? args.file_path : typeof args.path === "string" ? args.path : "";
   const rel = target ? insideProject(root, target) : ".";
   if (rel === null) return { verdict: "deny", reason: `Denied: ${target} is outside the project.` };

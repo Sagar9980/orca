@@ -13,10 +13,12 @@ import {
 } from "@orca/shared";
 import fs from "node:fs";
 import path from "node:path";
+import { BrowserSession, type BrowserOptions } from "./browser.js";
+import { afterBrowsing } from "./browserPolicy.js";
 import { claudeEfforts, runClaudeCode, type ClaudeCodeEvent, type Effort } from "./claudeCode.js";
 import { DEFAULT_MODEL } from "./models.js";
 import { runTeam, type AgentResult, type CheckResult, type Phase, type PlanQuestion } from "./orchestrator.js";
-import { decide } from "./policy.js";
+import { decide, type Policy } from "./policy.js";
 import { readOnlyCommand, ROSTER, type Role } from "./roster.js";
 import { runShell } from "./tools.js";
 import { buildWorker, type ApprovalAnswer, type ApprovalRequest, type WorkerEvent } from "./worker.js";
@@ -79,6 +81,11 @@ export interface StartRunOptions {
    * to the Builder. false (the default): one Builder does the whole task.
    */
   team?: boolean;
+  /**
+   * true: the Builder gets Orca's web browser, closed with the run. Works on every model, but only with the
+   * "loop" runner for now. Tests pass options for a hidden window and a throwaway profile.
+   */
+  browser?: boolean | BrowserOptions;
   /** The user's key for `model`'s provider. Never put in events, prompts or logs. */
   apiKey?: string;
   /** Pass `fakeClient()` to try runs without spending anything. */
@@ -112,6 +119,7 @@ export function startRun(options: StartRunOptions): RunHandle {
     effort,
     worktree = true,
     team = false,
+    browser = false,
     apiKey,
     client,
     onEvent,
@@ -122,6 +130,12 @@ export function startRun(options: StartRunOptions): RunHandle {
   let stopped = false;
   /** Ends a Claude Code worker mid-turn; Orca's own loop checks `stopped` between turns instead. */
   const stopSignal = new AbortController();
+  /** One browser for the whole run, so a fix round finds its tabs again. Starts when a page is first opened. */
+  const session = browser
+    ? new BrowserSession({ askSignIn, ...(typeof browser === "object" ? browser : {}) })
+    : undefined;
+  /** Pages the Builder read can reach the others through its work and reports, so all of them get the stricter rules. */
+  const careful = (policy: Policy) => (session ? afterBrowsing(policy, () => session.browsed) : policy);
   let wake: (() => void) | null = null;
   /** Open human requests: request id -> its answer; null when the run stopped first. */
   const waiting = new Map<string, (response: string | null) => void>();
@@ -190,6 +204,14 @@ export function startRun(options: StartRunOptions): RunHandle {
       return [call.id, response === "Approved"] as const;
     });
     return Object.fromEntries(await waitOnHuman(agent, asWorker, Promise.all(asked)));
+  }
+
+  /** The browser waits on this while the user signs in by hand. Only the Builder has the browser. */
+  let signIns = 0;
+  async function askSignIn(site: string): Promise<boolean> {
+    const id = `${runId}-signin${++signIns}`;
+    const call = { id, name: "browser_sign_in", input: { site }, reason: "agents never see your password" };
+    return (await askHuman(BUILDER, { calls: [call] }))[id] === true;
   }
 
   /** The plan's questions, as decision cards from Orca. A stopped run takes the recommended answer. */
@@ -364,9 +386,11 @@ export function startRun(options: StartRunOptions): RunHandle {
         maxTurns: limits.maxTurns,
         maxUsd: limits.maxUsd,
         apiKey,
-        policy: agent.role.policy,
+        policy: careful(agent.role.policy),
         instructions: agent.role.prompt,
         ...(agent.role.effort ? { effort: agent.role.effort } : {}),
+        // The other roles only read or test the project; one agent at a time acts on the web.
+        ...(session && agent.role.id === "builder" ? { browser: session } : {}),
         ...(client ? { client } : {}),
       });
       const thread = { configurable: { thread_id: `${runId}/${agent.id}` } };
@@ -449,7 +473,7 @@ export function startRun(options: StartRunOptions): RunHandle {
             await waitWhilePaused();
             if (stopped) break;
             const command = criterion.command!;
-            let decision = decide(ws.root, "run_command", { command });
+            let decision = careful(decide)(ws.root, "run_command", { command });
             // The commands come from the Planner's reply, so one that could change anything is the human's call.
             if (decision.verdict === "allow" && !readOnlyCommand(command) && !approvedChecks.has(command))
               decision = { verdict: "ask", reason: "a check from the plan" };
@@ -517,6 +541,7 @@ export function startRun(options: StartRunOptions): RunHandle {
     });
     let ws: Workspace;
     try {
+      if (session && runner === "claude-code") throw new Error("The browser doesn't work with Claude Code yet.");
       ws = worktree ? await openWorkspace(project, runId, branch) : await openFolder(project, branch);
     } catch (err) {
       emit("run.finished", { status: "failed", summary: errorText(err) });
@@ -582,9 +607,11 @@ export function startRun(options: StartRunOptions): RunHandle {
     emit("run.finished", { status: ok ? "done" : "failed", summary });
   }
 
-  const done = run().catch((err) => {
-    emit("run.finished", { status: "failed", summary: errorText(err) });
-  });
+  const done = run()
+    .catch((err) => {
+      emit("run.finished", { status: "failed", summary: errorText(err) });
+    })
+    .finally(() => session?.close());
 
   return {
     events: () => [...log],
@@ -592,6 +619,7 @@ export function startRun(options: StartRunOptions): RunHandle {
     stop() {
       stopped = true;
       stopSignal.abort();
+      void session?.close();
       for (const [requestId, answer] of waiting) {
         emit("human.cancelled", { requestId });
         answer(null);
@@ -674,6 +702,22 @@ function doingText(name: string, input: unknown, root?: string): string {
       return `${str(input, "old_string") ? "Editing" : "Creating"} ${str(input, "path")}`;
     case "run_command":
       return `Running ${str(input, "command")}`;
+    case "browser_open":
+      return `Opening ${str(input, "url")}`;
+    case "browser_read":
+    case "browser_scroll":
+    case "browser_screenshot":
+      return "Reading a web page";
+    case "browser_extract":
+      return "Collecting data from a web page";
+    case "browser_tabs":
+      return "Looking at its browser tabs";
+    case "browser_sign_in":
+      return "Waiting for you to sign in";
+    case "browser_click":
+      return "Clicking on a web page";
+    case "browser_type":
+      return "Filling in a web page";
     default:
       return name;
   }
@@ -696,6 +740,15 @@ function askText(name: string, input: unknown): string {
       return `Search the web for "${str(input, "query")}"?`;
     case "edit_file":
       return `${str(input, "old_string") ? "Edit" : "Create"} ${str(input, "path")}?`;
+    case "browser_open":
+      return `Open ${str(input, "url")}?`;
+    // What is clicked or sent is in the policy's reason, which the card shows next.
+    case "browser_click":
+      return "Click on the web page?";
+    case "browser_sign_in":
+      return `Sign in to ${str(input, "site")} in Orca's Chrome window, then approve?`;
+    case "browser_type":
+      return `Type "${str(input, "text")}" and press Enter on the web page?`;
     default:
       return `Allow ${name}?`;
   }

@@ -7,6 +7,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { Command } from "@langchain/langgraph";
 import { replay, type RunEvent } from "@orca/shared";
 import { fakeClient } from "./fakeClient.js";
+import { BrowserSession } from "./browser.js";
 import { checkClaudeLogin } from "./claudeCode.js";
 import { DEFAULT_MODEL, modelInfo } from "./models.js";
 import { startRun } from "./run.js";
@@ -19,7 +20,8 @@ import { closeWorkspace, fixtureRepo, openWorkspace } from "./workspace.js";
 // gives the team the scripted fake model, for free. --runner claude-code runs the team on the user's own Claude Code
 // login (`claude auth login`) instead of an API key; Claude Code picks the model, and the budget isn't enforced.
 // Usage: pnpm --filter @orca/engine fix [project folder] [task] [--model claude-opus-5-5] [--budget 0.25] [--turns 30]
-//        [--team] [--fake] [--runner claude-code]
+//        [--team] [--fake] [--runner claude-code] [--browser]
+// --browser gives the worker a web browser (contexts/computer-control.md); it needs Google Chrome.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // pnpm passes a literal "--" through to the script, which would turn every flag after it into a positional.
@@ -34,6 +36,7 @@ const { positionals, values } = parseArgs({
     team: { type: "boolean", default: false },
     fake: { type: "boolean", default: false },
     runner: { type: "string", default: "loop" },
+    browser: { type: "boolean", default: false },
   },
 });
 const source = path.resolve(positionals[0] ?? path.join(here, "../fixtures/buggy-project"));
@@ -73,6 +76,10 @@ try {
   console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 }
+if (values.browser && runner === "claude-code") {
+  console.error("--browser needs a model on an API key for now; it doesn't work with --runner claude-code yet.");
+  process.exit(1);
+}
 const keyName = provider === "grok" ? "GROK_API_KEY" : provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
 if (runner === "loop" && !values.fake && !process.env[keyName]) {
   console.error(`Set ${keyName} in packages/engine/.env (see .env.example).`);
@@ -96,7 +103,8 @@ console.log(`  ${model}, budget $${maxUsd}, up to ${maxTurns} turns\n`);
 if (ws.dirty)
   console.log("  Note: the repo has uncommitted changes. They stay untouched and aren't part of this run.\n");
 
-const worker = buildWorker({ root: ws.root, model, maxTurns, maxUsd, apiKey: process.env[keyName] });
+const browser = values.browser ? new BrowserSession({ askSignIn }) : undefined;
+const worker = buildWorker({ root: ws.root, model, maxTurns, maxUsd, apiKey: process.env[keyName], browser });
 const thread = { configurable: { thread_id: runId } };
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 
@@ -132,6 +140,7 @@ try {
   process.exitCode = 1;
 } finally {
   rl.close();
+  await browser?.close();
   // Even a crashed or stopped run keeps its changes on the branch, so nothing the agent did is lost.
   const firstLine = `Orca: ${task.split("\n")[0]}`.slice(0, 72);
   const { committed } = await closeWorkspace(ws, `${firstLine}\n\n${summary}`);
@@ -150,6 +159,11 @@ async function askHuman(request: ApprovalRequest): Promise<ApprovalAnswer> {
     answers[call.id] = /^y(es)?$/i.test(reply.trim());
   }
   return answers;
+}
+
+async function askSignIn(site: string): Promise<boolean> {
+  const reply = await rl.question(`\n? Sign in to ${site} in Orca's Chrome window. Signed in? [y/N] `).catch(() => "");
+  return /^y(es)?$/i.test(reply.trim());
 }
 
 function print(event: WorkerEvent) {
@@ -216,6 +230,7 @@ async function runTeamHere() {
     maxUsd,
     maxTurns,
     team: true,
+    browser: values.browser,
     ...(runner === "claude-code"
       ? { runner }
       : values.fake

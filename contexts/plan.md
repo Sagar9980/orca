@@ -146,6 +146,7 @@ Plan and progress: [orchestrator.md](orchestrator.md).
 
 ### Phase G: More agents
 
+- [ ] Agents that use the browser, later the whole computer: [computer-control.md](computer-control.md).
 - [ ] UI Tester with Playwright, Security Reviewer, Fault Tolerance, Integrator.
 - [ ] Third-party secrets: keychain, injected as env vars, never shown to the model.
 - [ ] Project, user and outcome memory.

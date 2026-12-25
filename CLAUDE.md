@@ -10,6 +10,7 @@ Plans and decisions live in `contexts/`. Read them before starting work on agent
 
 - Agent engine plan (LangGraph, our own loops, orchestrator, phases): @contexts/plan.md
 - Many agents on one task (orchestrator, roster, fix loop): [contexts/orchestrator.md](contexts/orchestrator.md)
+- Browser and computer control (tools, approval rules, phases): [contexts/computer-control.md](contexts/computer-control.md)
 
 ## Repo layout
 
@@ -26,7 +27,10 @@ pnpm monorepo, TypeScript everywhere.
   (`openFolder` in `src/workspace.ts`; changes are then left uncommitted). A run first fetches the branch's remote and starts from its
   new commits; on its own branch the agent commits each step, and a finished run's branch is merged, pushed for a PR
   or discarded from the run page (`src/review.ts`, `ReviewPanel` in the web app). `startRun({ team: true })` runs a
-  Planner, Builder, Tester and Reviewer with a fix loop (`src/orchestrator.ts`, roles in `src/roster.ts`). Defaults to `claude-haiku-5-5` to keep testing cheap. Needs
+  Planner, Builder, Tester and Reviewer with a fix loop (`src/orchestrator.ts`, roles in `src/roster.ts`). `browser: true` (`fix --browser`)
+  gives the worker Google Chrome (`src/browser.ts`, rules in `src/browserPolicy.ts`; its tests need Chrome installed) in
+  a lasting profile of Orca's own, where only the user signs in (`src/browserProfile.ts`;
+  `pnpm --filter @orca/engine browser open | clear`). Defaults to `claude-haiku-5-5` to keep testing cheap. Needs
   `ANTHROPIC_API_KEY` in `packages/engine/.env`.
 - Evals: `pnpm --filter @orca/engine eval` runs the tasks in `packages/engine/evals/tasks` and reports pass rate, cost
   and turns (`--repeat 3`, `--baseline evals/results/<run>` to compare, task names to run only those; `--team` for

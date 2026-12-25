@@ -1,0 +1,43 @@
+<!doctype html>
+<title>Challenge</title>
+<h1>Write a debounce</h1>
+<!-- Works like Monaco: the code is kept in the script, and the field that takes the typing is hidden and empty. -->
+<div class="monaco-editor" style="width: 600px; height: 200px; position: relative">
+  <textarea class="inputarea" aria-hidden="true" style="position: absolute; width: 1px; height: 1px; opacity: 0"></textarea>
+  <div class="view-lines"><div>// TODO</div></div>
+</div>
+<button id="trap"><span class="monaco-editor">Not an editor</span></button>
+<button id="run">Run checks</button>
+<p id="result"></p>
+<script>
+  const readOnly = location.search === "?readonly";
+  const field = document.querySelector("textarea");
+  let code = "// TODO";
+  let allSelected = false;
+  const insert = (text) => {
+    if (readOnly) return;
+    code = allSelected ? text : code + text;
+    allSelected = false;
+    document.querySelector(".view-lines").replaceChildren(
+      ...code.split("\n").map((line) => Object.assign(document.createElement("div"), { textContent: line })),
+    );
+  };
+  field.addEventListener("keydown", (e) => {
+    if (e.key === "a" && (e.metaKey || e.ctrlKey)) allSelected = true;
+  });
+  // Typed code gets the editor's own closing bracket; pasted code is left as it is.
+  field.addEventListener("input", () => {
+    insert(field.value + "}");
+    field.value = "";
+  });
+  field.addEventListener("paste", (e) => {
+    e.preventDefault();
+    insert(e.clipboardData.getData("text/plain"));
+  });
+  // Like a real test run, the result comes back from the server a moment later.
+  document.querySelector("#run").onclick = async () => {
+    document.querySelector("#result").textContent = "Running";
+    await fetch("/check", { method: "POST" });
+    document.querySelector("#result").textContent = `Checked ${encodeURIComponent(code)}`;
+  };
+</script>

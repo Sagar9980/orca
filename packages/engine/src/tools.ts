@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { PROFILE_FOLDER } from "./browserProfile.js";
 
 // The tools a worker can call. Every path is checked against the project folder after resolving symlinks, and
 // model input is validated here, since streamed tool input is not validated by the API.
@@ -18,7 +19,7 @@ const MAX_SEARCH_BYTES = 10_000_000;
 /** A matching line longer than this (minified code, data) is cut around the match. */
 const MAX_MATCH_CHARS = 500;
 const COMMAND_TIMEOUT_MS = 60_000;
-const SKIP_DIRS = new Set([".git", "node_modules", "dist"]);
+const SKIP_DIRS = new Set([".git", "node_modules", "dist", PROFILE_FOLDER]);
 
 const schemas = {
   list_files: z.object({
@@ -316,7 +317,24 @@ function untrackGroup(group: number) {
   if (runningGroups.size === 0) stopListening();
 }
 
-function safeEnv(): NodeJS.ProcessEnv {
+/** Also what the browser starts with. */
+export function safeEnv(): NodeJS.ProcessEnv {
   const keep = ["PATH", "HOME", "LANG", "TERM", "TMPDIR", "SHELL", "USER"];
   return Object.fromEntries(keep.filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+}
+
+/** A tool result as its text and its pictures (data URLs), for APIs that take the two apart. */
+export function resultParts(content: Anthropic.Beta.BetaToolResultBlockParam["content"] = ""): {
+  text: string;
+  images: string[];
+} {
+  if (typeof content === "string") return { text: content, images: [] };
+  const text: string[] = [];
+  const images: string[] = [];
+  for (const block of content) {
+    if (block.type === "text") text.push(block.text);
+    else if (block.type === "image" && block.source.type === "base64")
+      images.push(`data:${block.source.media_type};base64,${block.source.data}`);
+  }
+  return { text: text.join("\n"), images };
 }
