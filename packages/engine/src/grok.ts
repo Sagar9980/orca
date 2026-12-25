@@ -45,6 +45,8 @@ export interface GrokClient {
     model: string;
     system: string;
     messages: Anthropic.Beta.BetaMessageParam[];
+    /** What the model may call. The project tools when left out. */
+    tools?: Anthropic.Beta.BetaTool[];
     onText: (text: string) => void;
     /** Ignored: Grok's reasoning is set per model (`reasoningEffort`). */
     effort?: "low" | "medium" | "high";
@@ -65,8 +67,8 @@ type GrokMessage =
   | { role: "tool"; tool_call_id: string; content: string };
 
 /** Chat-completions tools, from the same definitions the Anthropic worker sends. */
-export function grokTools() {
-  return toolDefinitions.map((tool) => {
+export function grokTools(tools: Anthropic.Beta.BetaTool[] = toolDefinitions) {
+  return tools.map((tool) => {
     const parameters = { ...(tool.input_schema as Record<string, unknown>) };
     delete parameters.$schema;
     return {
@@ -116,11 +118,16 @@ export function toGrokMessages(messages: Anthropic.Beta.BetaMessageParam[]): Gro
     if (text) out.push({ role: "user", content: text });
     for (const block of blocks) {
       if (block.type !== "tool_result") continue;
-      const content = typeof block.content === "string" ? block.content : JSON.stringify(block.content ?? "");
+      const content = typeof block.content === "string" ? block.content : resultText(block.content);
       out.push({ role: "tool", tool_call_id: block.tool_use_id, content });
     }
   }
   return out;
+}
+
+/** A tool result's text. A picture is left out: a tool message can't carry one, and as text it costs a fortune. */
+function resultText(blocks: Exclude<Anthropic.Beta.BetaToolResultBlockParam["content"], string> = []): string {
+  return blocks.map((block) => (block.type === "text" ? block.text : `[${block.type} not shown]`)).join("\n");
 }
 
 interface Assembled {
@@ -224,13 +231,13 @@ export function grokCompletion(assembled: Assembled): GrokCompletion {
 export function grokClient({ apiKey, maxRetries = 2 }: { apiKey?: string; maxRetries?: number } = {}): GrokClient {
   const key = apiKey || process.env.GROK_API_KEY;
   return {
-    async complete({ model, system, messages, onText }) {
+    async complete({ model, system, messages, tools, onText }) {
       if (!key) throw new Error("Set GROK_API_KEY, or add a Grok key in Account settings.");
       const effort = reasoningEffort(model);
       const body = JSON.stringify({
         model,
         messages: [{ role: "system", content: system }, ...toGrokMessages(messages)],
-        tools: grokTools(),
+        tools: grokTools(tools),
         tool_choice: "auto",
         max_tokens: MAX_TOKENS,
         // Default effort is "high", which is slow for a tool loop. "low" is the setting xAI suggests for that.

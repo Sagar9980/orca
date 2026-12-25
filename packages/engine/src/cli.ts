@@ -76,8 +76,8 @@ try {
   console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 }
-if (values.browser && (runner === "claude-code" || provider !== "anthropic")) {
-  console.error("--browser needs a Claude model on an API key for now.");
+if (values.browser && (runner === "claude-code" || provider === "openai")) {
+  console.error("--browser needs a Claude or Grok model on an API key for now.");
   process.exit(1);
 }
 const keyName = provider === "grok" ? "GROK_API_KEY" : provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";

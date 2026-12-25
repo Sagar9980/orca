@@ -107,7 +107,7 @@ export interface WorkerOptions {
   policy?: Policy;
   /** The role's own instructions, added to the system prompt. */
   instructions?: string;
-  /** Gives the worker the browser tools. The caller closes it. Claude models only. */
+  /** Gives the worker the browser tools. The caller closes it. Claude and Grok models only. */
   browser?: BrowserSession;
   /** How hard the model thinks. Claude defaults to high, OpenAI to medium; Grok's is fixed per model. */
   effort?: Effort;
@@ -182,13 +182,15 @@ export function buildWorker({
   if (!Number.isInteger(maxTurns) || maxTurns <= 0)
     throw new Error(`maxTurns must be a positive integer, got ${maxTurns}`);
 
-  if (browser && !anthropic) throw new Error("The browser needs a Claude model for now.");
+  if (browser && info.provider === "openai") throw new Error("The browser needs a Claude or Grok model for now.");
 
   const system =
     (commits ? SYSTEM_PROMPT + COMMIT_PROMPT : SYSTEM_PROMPT) +
     (browser ? BROWSER_PROMPT : "") +
     roleText(instructions);
-  const tools = browser ? [...toolDefinitions, ...browserToolDefinitions] : toolDefinitions;
+  // Grok can't be shown a tool's picture (grok.ts), so it reads pages as text.
+  const browserTools = browserToolDefinitions.filter((t) => anthropic || t.name !== "browser_screenshot");
+  const tools = browser ? [...toolDefinitions, ...browserTools] : toolDefinitions;
   const base = browser ? afterBrowsing(policy, () => browser.browsed) : policy;
   /** Without a browser its tools fall through to `policy`, which denies names it doesn't know. */
   const decideCall = ({ name, input }: ToolCall, earlier: ToolCall[]): Decision =>
@@ -204,6 +206,7 @@ export function buildWorker({
           model,
           system,
           messages: state.messages,
+          tools,
           onText: (text) => config.writer?.({ kind: "text", text } satisfies WorkerEvent),
           ...(effort ? { effort } : {}),
           ...(config.configurable?.thread_id ? { cacheKey: String(config.configurable.thread_id) } : {}),

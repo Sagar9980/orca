@@ -361,6 +361,45 @@ describe("worker with a browser", () => {
     expect(events.find((e) => e.kind === "tool_result" && e.name === "browser_screenshot")).not.toHaveProperty("image");
   });
 
+  it("works on Grok through the same gate, without screenshots", async () => {
+    const requests: any[] = [];
+    const script = [toolTurn("browser_open", { url: shop }), toolTurn("browser_read", {}), endTurn("Read it.")];
+    const chunk = (message: any) => {
+      const calls = message.content.filter((b: any) => b.type === "tool_use");
+      const tool_calls = calls.map((b: any, index: number) => ({
+        index,
+        id: b.id,
+        function: { name: b.name, arguments: JSON.stringify(b.input) },
+      }));
+      return {
+        choices: [{ delta: { tool_calls }, finish_reason: calls.length ? "tool_calls" : "stop" }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      };
+    };
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)));
+      return new Response(`data: ${JSON.stringify(chunk(script[requests.length - 1]))}\n\ndata: [DONE]\n`);
+    }) as typeof fetch;
+    try {
+      const worker = buildWorker({ root: await testRepo(), model: "grok-4.3", apiKey: "test-key", browser });
+      const thread = { configurable: { thread_id: "grok" } };
+      await worker.invoke({ messages: [{ role: "user", content: "go" }] }, thread);
+      const [pending] = (await worker.getState(thread)).tasks.flatMap((t) => t.interrupts);
+      const { calls } = pending!.value as ApprovalRequest;
+      expect(calls).toMatchObject([{ name: "browser_open", reason: expect.stringContaining("a new site") }]);
+      expect(shopLog).toEqual([]);
+      const { stopReason } = await worker.invoke(new Command({ resume: { [calls[0]!.id]: true } }), thread);
+      expect(stopReason).toBe("end_turn");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    const names = requests[0].tools.map((t: any) => t.function.name);
+    expect(names).toContain("browser_read");
+    expect(names).not.toContain("browser_screenshot");
+    expect(requests[2].messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("Your list") });
+  });
+
   it("shows what a turn fills in before it sends it, and sends nothing when a step fails", async () => {
     const page = await openShop();
     const fill = { name: "browser_type", input: { ref: refOf(page, 'textbox "Name"'), text: "Ada" } };

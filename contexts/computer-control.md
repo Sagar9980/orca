@@ -55,7 +55,8 @@ request, plus each screenshot, so the browser tools stay first choice for anythi
 - [ ] Approve a kind of action on a site once, so "Load more" isn't asked every time.
 - [ ] Downloads and uploads, each with a yes, into a folder of the run's own.
 - [ ] Compare with Claude's browser toolset on a few eval tasks.
-- [ ] Grok and OpenAI models.
+- [x] Grok models (`fix --browser --model grok-4.3`), on page text only: no screenshots.
+- [ ] OpenAI models.
 
 ### Phase 3: Signed-in browsing
 

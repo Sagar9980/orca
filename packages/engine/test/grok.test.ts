@@ -29,6 +29,14 @@ describe("Grok message translation", () => {
     ]);
   });
 
+  it("never sends a picture as text", () => {
+    const image = { type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data: "AAAA" } };
+    const content = [{ type: "text" as const, text: "Screenshot." }, image];
+    expect(toGrokMessages([{ role: "user", content: [{ type: "tool_result", tool_use_id: "c1", content }] }])).toEqual([
+      { role: "tool", tool_call_id: "c1", content: "Screenshot.\n[image not shown]" },
+    ]);
+  });
+
   it("drops an empty assistant turn, which the API would reject", () => {
     const messages = toGrokMessages([
       { role: "user", content: "go" },
