@@ -277,33 +277,26 @@ export class BrowserSession {
     browser_read: async ({ from = 0 }) => {
       const tab = await this.activeTab();
       const { page } = tab;
-      const whole = await page.ariaSnapshot({ mode: "ai", timeout: LOAD_TIMEOUT_MS });
+      const snapshot = await page.ariaSnapshot({ mode: "ai", timeout: LOAD_TIMEOUT_MS });
+      await this.checkSite(tab);
+      // Before cutting it into parts, since half a password would no longer be recognized.
+      const whole = await this.hideSecrets(page, await this.hideSecretFields(page, snapshot));
       if (from && from >= whole.length) throw new Error(`The page has only ${whole.length} characters.`);
       const part = whole.slice(from, from + MAX_PAGE_CHARS);
-      await this.checkSite(tab);
 
       // Refs carry the read's number, so one from an older read can never point at a different element.
       this.forgetElements(tab);
       const read = `s${++this.reads}`;
       const refs = [...new Set([...part.matchAll(/\[ref=((?:f\d+)?e\d+)\]/g)].map((m) => m[1]!))];
-      const secretRefs = new Set<string>();
       await Promise.all(
         refs.map(async (playwrightRef) => {
           const info = await this.look(page, playwrightRef).catch(() => null);
           if (!info) return; // Gone already; its ref stays unknown, so the gate denies it.
-          if (info.secret) secretRefs.add(playwrightRef);
           this.elements.set(read + playwrightRef, { tab, playwrightRef, info, site: originSite(info.origin) });
         }),
       );
 
-      const text = (await this.hideSecrets(page, part))
-        .split("\n")
-        .map((line) => {
-          const id = /\[ref=((?:f\d+)?e\d+)\]/.exec(line)?.[1];
-          return id && secretRefs.has(id) ? line.replace(/(\]:) .*$/, "$1 [hidden]") : line;
-        })
-        .join("\n")
-        .replace(/\[ref=((?:f\d+)?e\d+)\]/g, `[ref=${read}$1]`);
+      const text = part.replace(/\[ref=((?:f\d+)?e\d+)\]/g, `[ref=${read}$1]`);
       const end = from + part.length;
       const more =
         from || end < whole.length ? `\n[characters ${from}-${end} of ${whole.length}; read on with from]` : "";
@@ -703,6 +696,37 @@ export class BrowserSession {
   }
 
   /**
+   * Blanks what secret fields hold in a page's outline, however short. The value is on the field's own line, or on a
+   * line under it when the field also has a placeholder.
+   */
+  private async hideSecretFields(page: Page, outline: string): Promise<string> {
+    const fields = [
+      ...outline.matchAll(/^\s*- (?:textbox|searchbox|spinbutton|combobox)\b.*\[ref=((?:f\d+)?e\d+)\]/gm),
+    ].map((m) => m[1]!);
+    const secret = new Set<string>();
+    await Promise.all(
+      fields.map(async (playwrightRef) => {
+        // One that is gone can't be checked, so its value stays hidden.
+        const info = await this.look(page, playwrightRef).catch(() => null);
+        if (!info || info.secret) secret.add(playwrightRef);
+      }),
+    );
+    /** How far the secret field above is indented; its own lines are indented further. */
+    let inside = Infinity;
+    return outline
+      .split("\n")
+      .map((line) => {
+        const indent = line.search(/\S/);
+        if (indent > inside) return line.replace(/^(\s*- text:) .*$/, "$1 [hidden]");
+        const id = /\[ref=((?:f\d+)?e\d+)\]/.exec(line)?.[1];
+        const isSecret = !!id && secret.has(id);
+        inside = isSecret ? indent : Infinity;
+        return isSecret ? line.replace(/(\]:) .*$/, "$1 [hidden]") : line;
+      })
+      .join("\n");
+  }
+
+  /**
    * Replaces what password and similar fields hold, wherever the page shows it, and secrets in addresses. The human may
    * have signed in by hand, or Chrome filled in a saved password.
    */
@@ -730,7 +754,7 @@ export class BrowserSession {
           .catch(() => []),
       ),
     );
-    // Very short values would blank out ordinary text; browser_read hides those by field instead.
+    // Very short values would blank out ordinary text; `hideSecretFields` hides those by field instead.
     return fields
       .flat()
       .filter((value) => value.length >= 4)

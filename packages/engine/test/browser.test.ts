@@ -110,6 +110,13 @@ describe("browser session", () => {
     expect(browser.decide("browser_type", { ref: refOf(page, 'textbox "Password"'), text: "x" }).verdict).toBe("deny");
   });
 
+  it("hides a password from a read that starts in the middle of it", async () => {
+    const page = await openShop();
+    const near = page.indexOf('textbox "Password"') - page.indexOf("\n\n");
+    for (let from = near - 30; from < near + 60; from += 5)
+      expect(await run("browser_read", { from }), `from ${from}`).not.toContain("secret");
+  });
+
   it("extracts rows as JSON, leaving out hidden ones", async () => {
     await openShop();
     const fields = { name: ".name", price: ".price", link: ".name a@href" };
@@ -319,6 +326,9 @@ describe("ways around the gate", () => {
   it("hides codes and tokens, and asks before using another site's part of the page", async () => {
     const page = await openNotes();
     expect(page).not.toContain("918273");
+    // Too short to look for in the text, and on a line of its own under the field.
+    expect(page).toContain("3 digits");
+    expect(page).not.toContain("842");
     expect(page).not.toContain("abc123secret");
     const card = { ref: refOf(page, '"Card"'), text: "x" };
     expect(browser.decide("browser_type", card)).toMatchObject({
