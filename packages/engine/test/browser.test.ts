@@ -347,6 +347,8 @@ describe("worker with a browser", () => {
       () => toolTurn("browser_click", { ref: refOf(page(), 'button "Send message"') }),
       () => toolTurn("browser_screenshot", {}),
       () => endTurn(),
+      // Asked once whether everything is done.
+      () => endTurn(),
     ];
     const requests: any[] = [];
     const client = scriptedClient(
@@ -426,6 +428,7 @@ describe("worker with a browser", () => {
       toolTurn("browser_read", {}),
       toolTurn("browser_screenshot", {}),
       endTurn("Read it."),
+      endTurn("Read it."),
     ];
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async (_url: string, init: RequestInit) => {
@@ -470,10 +473,33 @@ describe("worker with a browser", () => {
     expect(shopLog.some((l) => l.startsWith("POST"))).toBe(false);
   });
 
+  it("sends a model that stops early back to work, until it stops without doing more", async () => {
+    await browser.run("browser_open", { url: shop }, true);
+    const script = [
+      toolTurn("browser_read", {}),
+      endTurn("The rest is beyond scope."),
+      toolTurn("browser_scroll", { direction: "down" }),
+      endTurn("All done."),
+      endTurn("Really done."),
+    ];
+    const asked: number[] = [];
+    const client = scriptedClient(
+      (n) => script[n - 1],
+      (params: any) => asked.push(JSON.stringify(params.messages).split("Before you stop").length - 1),
+    );
+    const worker = buildWorker({ root: await testRepo(), client, browser });
+    const { turns, stopReason } = await worker.invoke(
+      { messages: [{ role: "user", content: "go" }] },
+      { configurable: { thread_id: "early" } },
+    );
+    expect({ turns, stopReason, asked }).toEqual({ turns: 5, stopReason: "end_turn", asked: [0, 0, 1, 1, 2] });
+  });
+
   it("asks the human to sign in with a card, and carries on after it", async () => {
     const script = [
       toolTurn("browser_open", { url: `${shop}/login.html` }),
       toolTurn("browser_sign_in", {}),
+      endTurn("Signed in."),
       endTurn("Signed in."),
     ];
     const prompts: string[] = [];
@@ -498,7 +524,7 @@ describe("worker with a browser", () => {
 
   it("asks through the run's approval cards", async () => {
     const events: RunEvent[] = [];
-    const script = [toolTurn("browser_open", { url: shop }), toolTurn("browser_read", {}), endTurn("Read it.")];
+    const script = [toolTurn("browser_open", { url: shop }), toolTurn("browser_read", {}), endTurn("Read it."), endTurn("Read it.")];
     const handle = startRun({
       runId: "web1",
       title: "Look at the shop",
