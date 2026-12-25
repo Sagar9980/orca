@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   afterBrowsing,
@@ -113,13 +114,15 @@ describe("browser policy", () => {
 
   it("asks before commands that could change something once pages were read", () => {
     let browsed = false;
+    // Not this package's own folder: with a developer's .env in it, every command asks.
+    const root = fileURLToPath(new URL("../fixtures/buggy-project", import.meta.url));
     const policy = afterBrowsing(decide, () => browsed);
-    const verdict = (command: string) => policy(process.cwd(), "run_command", { command }).verdict;
+    const verdict = (command: string) => policy(root, "run_command", { command }).verdict;
     expect(verdict("npm test")).toBe("allow");
     browsed = true;
     expect(verdict("npm test")).toBe("ask");
     expect(verdict("git status")).toBe("allow");
-    expect(policy(process.cwd(), "read_file", { path: "package.json" }).verdict).toBe("allow");
+    expect(policy(root, "read_file", { path: "package.json" }).verdict).toBe("allow");
   });
 
   it("keeps every tool away from the browser profile", () => {
