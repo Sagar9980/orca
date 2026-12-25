@@ -526,6 +526,17 @@ describe("worker with a browser", () => {
     expect({ turns, stopReason, asked }).toEqual({ turns: 5, stopReason: "end_turn", asked: [0, 0, 1, 1, 2] });
   });
 
+  it("asks nothing after an empty reply, which the API only takes as the last message", async () => {
+    await browser.run("browser_open", { url: shop }, true);
+    const script = [toolTurn("browser_read", {}), { ...endTurn(), content: [] }];
+    const worker = buildWorker({ root: await testRepo(), client: scriptedClient((n) => script[n - 1]), browser });
+    const { turns, stopReason } = await worker.invoke(
+      { messages: [{ role: "user", content: "go" }] },
+      { configurable: { thread_id: "empty" } },
+    );
+    expect({ turns, stopReason }).toEqual({ turns: 2, stopReason: "end_turn" });
+  });
+
   it("asks the human to sign in with a card, and carries on after it", async () => {
     const script = [
       toolTurn("browser_open", { url: `${shop}/login.html` }),

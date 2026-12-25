@@ -377,7 +377,9 @@ export function buildWorker({
   }
 
   function next(state: WorkerStateType) {
-    if (browser && state.stopReason === "end_turn" && workedSinceCheck(state.messages))
+    // An empty reply can only be the last message, so nothing may be asked after it.
+    const said = state.messages[state.messages.length - 1]?.content?.length;
+    if (browser && said && state.stopReason === "end_turn" && workedSinceCheck(state.messages))
       return state.spentUsd < maxUsd && state.turns < maxTurns ? "check" : END;
     // A refusal or max_tokens can cut a tool call off mid-input, so its tools never run.
     if (state.stopReason !== "tool_use" || state.limit) return END;
