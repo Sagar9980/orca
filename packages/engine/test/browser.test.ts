@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import http from "node:http";
@@ -115,6 +116,15 @@ describe("browser session", () => {
     const near = page.indexOf('textbox "Password"') - page.indexOf("\n\n");
     for (let from = near - 30; from < near + 60; from += 5)
       expect(await run("browser_read", { from }), `from ${from}`).not.toContain("secret");
+  });
+
+  it("runs Chrome with its sandbox on", async () => {
+    await openShop();
+    const chrome = execFileSync("ps", ["-Ao", "command"], { encoding: "utf8", maxBuffer: 50_000_000 })
+      .split("\n")
+      .filter((line) => line.includes(profileDir));
+    expect(chrome.length).toBeGreaterThan(0);
+    expect(chrome.filter((line) => line.includes("--no-sandbox"))).toEqual([]);
   });
 
   it("extracts rows as JSON, leaving out hidden ones", async () => {

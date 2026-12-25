@@ -457,6 +457,8 @@ export class BrowserSession {
       context = await chromium.launchPersistentContext(dir, {
         channel: "chrome",
         headless: this.options.headless ?? false,
+        // Off unless asked for, and these are pages from the internet.
+        chromiumSandbox: true,
         env: safeEnv() as Record<string, string>,
         viewport: VIEWPORT,
         acceptDownloads: false,
