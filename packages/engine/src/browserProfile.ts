@@ -26,6 +26,10 @@ export function prepareProfile(dir: string) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   checkOurs(dir);
   fs.chmodSync(dir, 0o700);
+  mark(dir);
+}
+
+function mark(dir: string) {
   fs.writeFileSync(
     path.join(dir, MARKER),
     "Orca's browser profile. `pnpm --filter @orca/engine browser clear` deletes it.\n",
@@ -38,7 +42,13 @@ export function clearProfile(dir: string): boolean {
   checkOurs(dir);
   if (profileInUse(dir))
     throw new Error("Orca's browser is open. Close it or wait for the run to end, then try again.");
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  } catch (err) {
+    // What is left is still Orca's, so it can be cleared again.
+    if (fs.existsSync(dir)) mark(dir);
+    throw err;
+  }
   return true;
 }
 

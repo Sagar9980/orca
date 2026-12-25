@@ -285,6 +285,17 @@ describe("Orca's browser profile", () => {
     await second.close();
   });
 
+  it("can be cleared again after a clear that failed halfway", async () => {
+    prepareProfile(profileDir);
+    const stuck = path.join(profileDir, "stuck");
+    await fs.mkdir(stuck);
+    await fs.writeFile(path.join(stuck, "file"), "");
+    await fs.chmod(stuck, 0o500);
+    expect(() => clearProfile(profileDir)).toThrow();
+    await fs.chmod(stuck, 0o700);
+    expect(clearProfile(profileDir)).toBe(true);
+  });
+
   it("is the user's alone, and never someone else's folder", async () => {
     prepareProfile(profileDir);
     expect((await fs.stat(profileDir)).mode & 0o777).toBe(0o700);
