@@ -34,7 +34,10 @@
     e.preventDefault();
     insert(e.clipboardData.getData("text/plain"));
   });
-  document.querySelector("#run").onclick = () => {
+  // Like a real test run, the result comes back from the server a moment later.
+  document.querySelector("#run").onclick = async () => {
+    document.querySelector("#result").textContent = "Running";
+    await fetch("/check", { method: "POST" });
     document.querySelector("#result").textContent = `Checked ${encodeURIComponent(code)}`;
   };
 </script>

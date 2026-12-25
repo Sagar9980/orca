@@ -48,6 +48,7 @@ beforeAll(async () => {
       return res.end("<title>Signed in</title>");
     }
     if (req.url === "/account") return res.end(`<p>${req.headers.cookie ? "Hello Ada" : "Please sign in"}</p>`);
+    if (req.url === "/check") return setTimeout(() => res.end("done"), 1000);
     if (req.url === "/contact") return res.end("<title>Sent</title><p>Thank you</p>");
     const file = path.join(PAGES, req.url === "/" ? "index.html" : req.url!.split("?")[0]!);
     const page = await fs.readFile(file, "utf8").catch(() => "<title>A product</title>");

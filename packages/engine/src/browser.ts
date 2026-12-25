@@ -22,6 +22,8 @@ import { safeEnv, type ToolResult } from "./tools.js";
 const MAX_PAGE_CHARS = 30_000;
 const ACTION_TIMEOUT_MS = 5_000;
 const LOAD_TIMEOUT_MS = 20_000;
+/** How long a click waits for what the page fetches because of it. Some pages keep a request open for good. */
+const SETTLE_TIMEOUT_MS = 15_000;
 const VIEWPORT = { width: 1280, height: 800 };
 /** Monaco (VS Code's editor), CodeMirror 6 and 5, and Ace: what holds each one, and the field that takes its typing. */
 const CODE_EDITORS = ".monaco-editor, .cm-editor, .CodeMirror, .ace_editor";
@@ -132,6 +134,8 @@ interface Tab {
   page: Page;
   /** The page is on its way to a new address. */
   loading: Request | null;
+  /** What the page's scripts have been fetching since the last click or Enter. */
+  fetching: Set<Request>;
   /** What the agent filled in on this page, by field, shown to the human before it is sent. */
   filled: Map<string, { label: string; text: string }>;
   /** Something was filled in since the human last approved an action here, so the page may not send it yet. */
@@ -316,6 +320,7 @@ export class BrowserSession {
         return `Opened "${info.label}". Now on ${await this.describeTab(target)}`;
       }
       const before = new Set(this.tabs);
+      tab.fetching.clear();
       if (byHuman) tab.held = false;
       else if (info.kind === "choice") {
         tab.held = true;
@@ -329,6 +334,7 @@ export class BrowserSession {
       const { tab, playwrightRef, info } = await this.sameElement(id);
       const field = tab.page.getByRef(playwrightRef);
       const before = new Set(this.tabs);
+      tab.fetching.clear();
       const isDropdown = await field.evaluate((el: any) => el.tagName === "SELECT");
       // Many pages save or send as you type; until the human approves an action, this one can't.
       tab.held = true;
@@ -561,14 +567,17 @@ export class BrowserSession {
     // Both `newPage()` and the context's "page" event report a tab the agent opens.
     const known = this.tabs.find((t) => t.page === page);
     if (known) return known;
-    const tab: Tab = { id: `t${++this.tabCount}`, page, loading: null, filled: new Map(), held: false };
+    const tab: Tab = { id: `t${++this.tabCount}`, page, loading: null, fetching: new Set(), filled: new Map(), held: false };
     this.tabs.push(tab);
     page.on("close", () => this.dropTab(tab));
     page.on("request", (request) => {
       if (request.isNavigationRequest() && isTopFrame(request)) tab.loading = request;
+      if (["fetch", "xhr"].includes(request.resourceType())) tab.fetching.add(request);
     });
+    page.on("requestfinished", (request) => tab.fetching.delete(request));
     page.on("requestfailed", (request) => {
       if (request === tab.loading) tab.loading = null;
+      tab.fetching.delete(request);
     });
     page.on("framenavigated", (frame: Frame) => {
       if (frame === page.mainFrame()) tab.loading = null;
@@ -578,6 +587,7 @@ export class BrowserSession {
       this.forgetElements(tab);
       tab.filled.clear();
       tab.held = false;
+      tab.fetching.clear();
     });
     page.on("dialog", (dialog) => {
       if (this.humanDriving) return; // Theirs to answer.
@@ -682,6 +692,11 @@ export class BrowserSession {
     if (!this.active) return "no page; the tab closed.";
     await this.active.page.waitForLoadState("domcontentloaded", { timeout: LOAD_TIMEOUT_MS }).catch(() => {});
     await this.checkSite(this.active);
+    // A result, such as a test run, often comes in a moment later. Read before that, the page still shows the old one.
+    const { fetching } = this.active;
+    const settled = Date.now() + SETTLE_TIMEOUT_MS;
+    for (let quiet = 0; quiet < 4 && Date.now() < settled; quiet = fetching.size ? 0 : quiet + 1) await pause();
+    if (fetching.size) this.notes.push("The page is still working on something. Read it again to see the result.");
     return this.describeTab(this.active);
   }
 
