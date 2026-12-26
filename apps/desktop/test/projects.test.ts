@@ -35,6 +35,14 @@ describe("projects", () => {
     expect(addProject(folder("My App", "/other/My App")).project.slug).toBe("my-app-2");
   });
 
+  it("never makes a run's own branch the default one", () => {
+    const on = (name: string, branches: string[]) =>
+      addProject({ ...folder(name), branch: branches[0]!, branches }).project.defaultBranch;
+    expect(on("on-run", ["orca/run-x", "feature", "master"])).toBe("master");
+    expect(on("only-feature", ["orca/run-x", "feature"])).toBe("feature");
+    expect(on("on-feature", ["feature", "main"])).toBe("feature");
+  });
+
   it("keeps a run and its events after the app restarts", () => {
     const { project } = addProject(folder("kept"));
     const run = createRun(project.id, { ...input, title: "  Add a login page ", worktree: false, team: true });

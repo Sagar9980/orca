@@ -72,6 +72,17 @@ function freeSlug(name: string): string {
   for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
 }
 
+/** The branch a run works on. */
+const RUN_BRANCH = /^orca\/run-(.+)$/;
+
+const mainBranch = (branches: string[]) => ["main", "master"].find((b) => branches.includes(b));
+
+/** The branch the folder is on, unless that is a run's own: new runs start from it and merge back into it. */
+function startBranch({ branch, branches }: FolderInfo): string {
+  if (branch && !RUN_BRANCH.test(branch)) return branch;
+  return mainBranch(branches) ?? branches.find((b) => !RUN_BRANCH.test(b)) ?? "main";
+}
+
 /** Connects a folder, or finds the project already in it (`existed`). */
 export function addProject(folder: FolderInfo): { project: Project; existed: boolean } {
   const existing = db().select().from(project).where(eq(project.folder, folder.path)).get();
@@ -83,7 +94,7 @@ export function addProject(folder: FolderInfo): { project: Project; existed: boo
       slug: freeSlug(folder.name),
       name: folder.name || "Project",
       folder: folder.path,
-      defaultBranch: folder.branch ?? "main",
+      defaultBranch: startBranch(folder),
       githubRepo: folder.githubRepo,
       lastOpenedAt: new Date(),
     })
@@ -96,14 +107,14 @@ export function addProject(folder: FolderInfo): { project: Project; existed: boo
 /**
  * Gives a new project the runs imported from old .jsonl files that worked in its folder. Those files don't say which
  * project they were for, but each run's branch is named after it. The branch it started from is lost, so a merge goes
- * to the project's default branch.
+ * to main or master, or the project's default branch without one.
  */
 function adoptRuns(to: typeof project.$inferSelect, branches: string[]) {
-  const ids = branches.flatMap((b) => /^orca\/run-(.+)$/.exec(b)?.[1] ?? []);
+  const ids = branches.flatMap((b) => RUN_BRANCH.exec(b)?.[1] ?? []);
   if (!ids.length) return;
   db()
     .update(run)
-    .set({ projectId: to.id, branch: to.defaultBranch })
+    .set({ projectId: to.id, branch: mainBranch(branches) ?? to.defaultBranch })
     .where(and(isNull(run.projectId), inArray(run.id, ids)))
     .run();
 }
