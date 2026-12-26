@@ -18,7 +18,8 @@
   "dependencies": {
     "@orca/engine": "workspace:*",
     "@orca/shared": "workspace:*",
-    "drizzle-orm": "1.0.0-rc.6"
+    "drizzle-orm": "1.0.0-rc.6",
+    "electron-updater": "6.8.12"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

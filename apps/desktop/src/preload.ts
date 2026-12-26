@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("orca", {
   addProject: (folder: string) => ipcRenderer.invoke("orca:projects-add", folder),
   removeProject: (id: string) => ipcRenderer.invoke("orca:projects-remove", id),
   createRun: (projectId: string, input: unknown) => ipcRenderer.invoke("orca:runs-create", projectId, input),
+  version: () => ipcRenderer.invoke("orca:version"),
   setTheme: (theme: string) => ipcRenderer.invoke("orca:set-theme", theme),
   claudeLogin: () => ipcRenderer.invoke("orca:claude-login"),
   keyStatus: (provider: string) => ipcRenderer.invoke("orca:key-status", provider),
