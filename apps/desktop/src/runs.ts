@@ -124,6 +124,11 @@ export async function startRun(input: unknown, broadcast: (event: RunEvent) => v
     if (!signedIn && key) api = { apiKey: key };
   }
 
+  // Checked again, since the awaits above can take a while: the project may be gone, or another call may have started
+  // this run. Nothing may be awaited from here to runs.set, or a run could start twice or where stopRuns can't find it.
+  const started = runs.get(runId);
+  if (started) return started.events();
+  if (!runExists(runId)) throw new Error("This run doesn't exist anymore.");
   const handle = startRun({
     runId,
     title,
