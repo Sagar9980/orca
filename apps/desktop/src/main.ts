@@ -248,8 +248,9 @@ function createWindow() {
 
   orcaWindows.add(win.webContents);
   // The bridge trusts whatever page this window shows, so it never leaves Orca's page
-  // (e.g. for a file dropped onto it). Web links open in the browser instead.
+  // (e.g. for a file dropped onto it). Web links open in the browser instead. Vite reloads the page in development.
   win.webContents.on("will-navigate", (event, url) => {
+    if (isOrcaUrl(url)) return;
     event.preventDefault();
     openInBrowser(url);
   });
@@ -267,19 +268,25 @@ if (DEV_URL) loadDevKey();
 // One Orca at a time: a second one would take the first one's runs for crashed. Opening it again shows the first.
 const isFirst = app.requestSingleInstanceLock();
 if (!isFirst) app.exit();
+let quitting = false;
+let reopen = false;
 app.on("second-instance", () => {
+  // The window is already gone while runs are stopping, so Orca opens again once it has quit.
+  if (quitting) reopen = true;
   const win = BrowserWindow.getAllWindows()[0];
   if (win?.isMinimized()) win.restore();
   win?.focus();
 });
 
 // Give running agents a moment to stop and commit their work to their branches before the app exits.
-let quitting = false;
 app.on("before-quit", (event) => {
   if (quitting) return;
   quitting = true;
   event.preventDefault();
-  void stopAllRuns().finally(() => app.quit());
+  void stopAllRuns().finally(() => {
+    if (reopen) app.relaunch();
+    app.quit();
+  });
 });
 
 app.on("will-quit", closeDb);
