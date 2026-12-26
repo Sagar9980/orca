@@ -17,6 +17,7 @@
     "build:shared": "pnpm --filter @orca/shared build",
     "build": "pnpm -r build",
     "package": "pnpm --filter @orca/desktop package",
+    "release": "node apps/desktop/scripts/release.mts",
     "test": "pnpm build:shared && pnpm -r test",
     "typecheck": "pnpm build:shared && pnpm -r typecheck"
   },
