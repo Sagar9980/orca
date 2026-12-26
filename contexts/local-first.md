@@ -6,8 +6,9 @@ across devices and phone notifications, never for code. This is how t3code is bu
 `~/.t3/userdata/statev2.sqlite`, and an optional relay for connecting devices), and it is what `plan.md` already
 assumes for checkpoints.
 
-**Status (25 December 2026):** phases 1 and 2 are done, and phase 3 up to an unsigned macOS `.dmg`. Built with
-SQLite rather than a bundled Postgres: a file needs no process, port or upgrade path of its own.
+**Status (26 December 2026):** phases 1 and 2 are done. Phase 3 has an unsigned macOS `.dmg` and a release workflow
+that hasn't run on GitHub yet. Built with SQLite rather than a bundled Postgres: a file needs no process, port or
+upgrade path of its own.
 
 ## 1. Decisions
 
@@ -59,7 +60,7 @@ As built:
 - `apps/web/src/App.tsx`: the desktop app has no sign-in and never calls the server. `/account` shows Settings there
   (Claude Code login and API keys). Sign-in for sync isn't mentioned until it exists.
 - `packages/shared`: unchanged; `Project` and `RunSummary` never had a `userId`.
-- Packaging: `apps/desktop/electron-builder.yml`, `pnpm package`. `.env` files, tests and evals are left out. So is the
+- Packaging: `apps/desktop/electron-builder.js`, `pnpm package`. `.env` files, tests and evals are left out. So is the
   Agent SDK's own copy of Claude Code (300 MB, and not ours to redistribute): runs use the Claude Code the user
   installed, or an API key.
 
@@ -95,10 +96,43 @@ Each phase ends with something we can see working.
       commands with `bash`, so Windows needs Git Bash on `PATH`.
 - [ ] Bundle the fonts: the page still loads them from Google, and falls back to system fonts offline.
 - [ ] Signing: Apple Developer ID with notarization; a Windows code-signing certificate.
-- [ ] Auto-update with electron-updater from GitHub Releases.
-- [ ] A release workflow: tag → build on macOS and Windows runners → upload to a release.
+- [x] Auto-update with electron-updater from GitHub Releases, in signed builds only (`apps/desktop/src/updates.ts`).
+      Tried against a local feed up to the install, which macOS refuses without a certificate.
+- [x] A release workflow: tag → tests → macOS and Windows installers → draft GitHub Release. Not run on GitHub yet.
 
 **Done when:** a tagged release produces signed installers, and an installed copy updates itself to the next tag.
+
+#### Making a release
+
+The version is `version` in `apps/desktop/package.json` (semver, tags are `v1.2.3`); the installers' names and the
+Settings page take it from there. The other packages' versions mean nothing. Add a line to `CHANGELOG.md` under
+"Unreleased" with each change a user would notice. Then, on an up-to-date `main`:
+
+1. `pnpm release minor --dry-run` (or `patch`, `major`, `1.2.3`) shows the version and its notes, and changes nothing.
+2. `pnpm release minor` sets the version, dates the changelog, commits and tags. It pushes nothing.
+3. `git push --atomic origin main v0.1.0` (it prints the line) starts `.github/workflows/release.yml`: does the tag
+   match the version, typecheck and tests, then the macOS and Windows installers onto a **draft** release.
+4. Try the installers from the draft, then publish it on GitHub. Installed signed apps look for a new version when they
+   open and every six hours, download it, and install it when the user quits.
+
+macOS and Windows build separately, so one failing keeps the other's installers; "Re-run failed jobs" adds the missing
+ones. Never reuse a published version: fix it in the next patch.
+
+Signing is one switch, `CSC_LINK` in `apps/desktop/electron-builder.js`. The workflow sets it when a system's
+repository secrets are all there. Otherwise it builds unsigned, says so on the run's page, and leaves auto-update off:
+
+| Secret                                    | What it is                                                                  |
+| ----------------------------------------- | --------------------------------------------------------------------------- |
+| `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`    | "Developer ID Application" certificate as a base64 `.p12`, and its password |
+| `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` | Apple account for notarization, and an app-specific password for it         |
+| `APPLE_TEAM_ID`                           | The Apple Developer team's ID                                               |
+| `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`    | Windows code-signing certificate as a base64 `.pfx`, and its password       |
+
+Windows certificates are now mostly sold on a hardware token or as a cloud service, with no `.pfx` to export. Check
+before buying one; a cloud service needs its own signing settings in `electron-builder.js`.
+
+Updates need the repository to stay public. Installed apps can't read a private one's releases without a token, and a
+token must never ship in the app.
 
 ### Phase 4: Optional sync service (later)
 
