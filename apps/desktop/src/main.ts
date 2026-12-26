@@ -83,6 +83,16 @@ function guard<A extends unknown[], R>(handler: (event: IpcMainInvokeEvent, ...a
   };
 }
 
+/** Settles once PATH is the user's own. Anything that runs git, Claude Code or an agent waits for it. */
+let pathReady: Promise<void> = Promise.resolve();
+
+function guardWithPath<A extends unknown[], R>(handler: (event: IpcMainInvokeEvent, ...args: A) => Promise<R> | R) {
+  return guard(async (event: IpcMainInvokeEvent, ...args: A) => {
+    await pathReady;
+    return handler(event, ...args);
+  });
+}
+
 function registerBridge() {
   ipcMain.handle(
     "orca:choose-folder",
@@ -96,6 +106,7 @@ function registerBridge() {
       const folder = result.canceled ? undefined : result.filePaths[0];
       if (!folder) return null;
       pickedFolders.add(folder);
+      await pathReady;
       return inspectFolder(folder);
     }),
   );
@@ -103,7 +114,7 @@ function registerBridge() {
   // Read-only: reports git details for a folder Orca already knows, e.g. to list its branches.
   ipcMain.handle(
     "orca:inspect-folder",
-    guard(async (_event, folder: unknown) => {
+    guardWithPath(async (_event, folder: unknown) => {
       if (typeof folder !== "string" || !path.isAbsolute(folder) || !(await isDirectory(folder))) return null;
       return inspectFolder(folder);
     }),
@@ -111,7 +122,7 @@ function registerBridge() {
 
   ipcMain.handle(
     "orca:init-git",
-    guard(async (_event, folder: unknown) => {
+    guardWithPath(async (_event, folder: unknown) => {
       if (typeof folder !== "string" || !pickedFolders.has(folder)) throw new Error("Choose the folder first.");
       if (!(await initRepo(folder))) throw new Error("git init failed. Check that git is installed.");
       return inspectFolder(folder);
@@ -125,7 +136,7 @@ function registerBridge() {
   );
   ipcMain.handle(
     "orca:projects-add",
-    guard(async (_event, folder: unknown) => {
+    guardWithPath(async (_event, folder: unknown) => {
       if (typeof folder !== "string" || !pickedFolders.has(folder)) throw new Error("Choose the folder first.");
       return addProject(await inspectFolder(folder));
     }),
@@ -152,7 +163,7 @@ function registerBridge() {
   // The Claude Code login on this computer: who is signed in and with which plan. Never a token.
   ipcMain.handle(
     "orca:claude-login",
-    guard(async () => {
+    guardWithPath(async () => {
       const { signedIn, email, plan, detail, executable, models } = await claudeLogin();
       return {
         signedIn,
@@ -204,7 +215,7 @@ function registerBridge() {
   );
   ipcMain.handle(
     "orca:run-start",
-    guard((_event, input: unknown) => startRun(input, broadcast)),
+    guardWithPath((_event, input: unknown) => startRun(input, broadcast)),
   );
   ipcMain.handle(
     "orca:run-command",
@@ -213,11 +224,11 @@ function registerBridge() {
   // A finished run's branch: its changes, and merging, pushing or discarding it.
   ipcMain.handle(
     "orca:run-changes",
-    guard((_event, input: unknown) => runChanges(input)),
+    guardWithPath((_event, input: unknown) => runChanges(input)),
   );
   ipcMain.handle(
     "orca:run-land",
-    guard((_event, input: unknown, action: unknown) => landRun(input, action, broadcast)),
+    guardWithPath((_event, input: unknown, action: unknown) => landRun(input, action, broadcast)),
   );
 }
 
@@ -316,7 +327,7 @@ void app.whenReady().then(async () => {
   if (IS_MAC && !app.isPackaged) app.dock?.setIcon(ICON);
   nativeTheme.on("updated", applyChrome);
   if (!isFirst || !openData()) return;
-  if (app.isPackaged) await useShellPath();
+  if (app.isPackaged) pathReady = useShellPath();
   servePage(app.isPackaged ? path.join(app.getAppPath(), "web") : path.join(__dirname, "../../web/dist"));
   registerBridge();
   createWindow();

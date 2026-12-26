@@ -26,7 +26,7 @@ describe("the page's files", () => {
 });
 
 describe.skipIf(process.platform === "win32")("the shell's PATH", () => {
-  it("takes PATH from the login shell, and keeps the current one when that fails", async () => {
+  it("takes PATH from the login shell, and adds the usual folders when that fails or hangs", async () => {
     const before = process.env.PATH;
     try {
       const shell = path.join(data, "shell");
@@ -34,8 +34,12 @@ describe.skipIf(process.platform === "win32")("the shell's PATH", () => {
       fs.chmodSync(shell, 0o755);
       await useShellPath(shell);
       expect(process.env.PATH).toBe("/from/profile:/usr/bin:/bin");
-      await useShellPath(path.join(data, "missing"));
-      expect(process.env.PATH).toBe("/from/profile:/usr/bin:/bin");
+      fs.writeFileSync(path.join(data, "slow"), "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+      for (const bad of ["missing", "slow"]) {
+        process.env.PATH = "/usr/bin:/usr/local/bin";
+        await useShellPath(path.join(data, bad), 200);
+        expect(process.env.PATH).toMatch(/^\/usr\/bin:\/usr\/local\/bin:\/opt\/homebrew\/bin:.*\.local\/bin$/);
+      }
     } finally {
       process.env.PATH = before;
     }
