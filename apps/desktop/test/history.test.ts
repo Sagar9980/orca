@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { data } from "./data";
 import type { LandAction, RunEvent } from "@orca/shared";
+import { eq } from "drizzle-orm";
 import fs from "node:fs";
 import path from "node:path";
 import { db } from "../src/db";
 import { closeOpenRuns, importOldRuns, savedEvents, saveEvent } from "../src/history";
 import { addProject, createRun, listProjects, removeProject } from "../src/projects";
-import { run } from "../src/schema";
+import { run, runEvent } from "../src/schema";
 import { attachRun, startRun } from "../src/runs";
 
 // Reopening saved runs after a restart, and bringing in the .jsonl files from before the database.
@@ -114,6 +115,26 @@ describe("reopening a saved run", () => {
     expect(statusOf(crashed)).toBe("failed");
     expect(statusOf(unstarted)).toBe("planning");
     expect(attachRun(unstarted)).toEqual([]);
+  });
+
+  it("saves an event and the status it sets together, or neither", () => {
+    const runId = saved([], false);
+    db().$client.exec("CREATE TRIGGER no_status BEFORE UPDATE ON run BEGIN SELECT RAISE(ABORT, 'disk trouble'); END");
+    try {
+      saveEvent({ type: "run.finished", runId, seq: 2, at, status: "done", summary: "ok" });
+    } finally {
+      db().$client.exec("DROP TRIGGER no_status");
+    }
+    expect(db().select().from(runEvent).where(eq(runEvent.runId, runId)).all()).toHaveLength(1);
+    expect(statusOf(runId)).toBe("running");
+  });
+
+  it("corrects a finished run left as running when the app opens", () => {
+    const runId = saved([landing("push")]);
+    db().update(run).set({ status: "running" }).where(eq(run.id, runId)).run();
+    closeOpenRuns();
+    expect(statusOf(runId)).toBe("done");
+    expect(savedEvents(runId)).toHaveLength(3);
   });
 
   it("won't start a run that isn't in the database", async () => {

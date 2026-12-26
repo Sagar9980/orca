@@ -1,6 +1,6 @@
 import { app } from "electron";
 import type { RunEvent, RunStatus } from "@orca/shared" with { "resolution-mode": "import" };
-import { and, asc, eq, exists, notInArray } from "drizzle-orm";
+import { and, asc, eq, exists, ne, notInArray } from "drizzle-orm";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { db } from "./db";
@@ -17,15 +17,35 @@ function statusIn(event: RunEvent): RunStatus | undefined {
   return undefined;
 }
 
+/** The status a run's events leave it in. */
+const lastStatus = (events: RunEvent[]) => events.flatMap((e) => statusIn(e) ?? []).at(-1) ?? "failed";
+
 /** Adds an event to its run's history, and keeps the status the run list shows in step with it. */
 export function saveEvent(event: RunEvent) {
   try {
-    db().insert(runEvent).values({ runId: event.runId, seq: event.seq, event }).run();
-    const status = statusIn(event);
-    if (status) db().update(run).set({ status }).where(eq(run.id, event.runId)).run();
+    // Both or neither: a crash between them would leave a finished run listed as running.
+    db().transaction((tx) => {
+      tx.insert(runEvent).values({ runId: event.runId, seq: event.seq, event }).run();
+      const status = statusIn(event);
+      if (status) tx.update(run).set({ status }).where(eq(run.id, event.runId)).run();
+    });
   } catch (err) {
     // The run goes on; only reopening it after a restart would miss this event. Expected once its project is removed.
     console.warn(`Orca: couldn't save event ${event.seq} of run ${event.runId}:`, (err as Error).message);
+  }
+}
+
+/** Corrects the status the run list shows when it isn't what the run's history says. */
+function correctStatus(runId: string, status: RunStatus) {
+  try {
+    db()
+      .update(run)
+      .set({ status })
+      .where(and(eq(run.id, runId), ne(run.status, status)))
+      .run();
+  } catch (err) {
+    // The run still opens as it ended; only the list is wrong until the next try.
+    console.warn(`Orca: couldn't correct the status of run ${runId}:`, (err as Error).message);
   }
 }
 
@@ -121,7 +141,7 @@ function unreadable(runId: string, why: string): RunEvent[] {
 
 /**
  * A saved run's events, or none when it never started. A run the app quit or crashed during is closed out first, so it
- * is reported as stopped.
+ * is reported as stopped. The run list's status is corrected if it says otherwise.
  */
 export function savedEvents(runId: string): RunEvent[] {
   const events = db()
@@ -134,7 +154,10 @@ export function savedEvents(runId: string): RunEvent[] {
   if (!events.length) return [];
   // Without its first event the page can't rebuild the run.
   if (events[0]!.type !== "run.started") return unreadable(runId, "This run's saved history is damaged.");
-  if (ended(events)) return events;
+  if (ended(events)) {
+    correctStatus(runId, lastStatus(events));
+    return events;
+  }
   const ending = closeOut(events, runId, events[events.length - 1]!.seq);
   ending.forEach(saveEvent);
   return [...events, ...ending];
@@ -193,7 +216,7 @@ function importLog(tx: Pick<ReturnType<typeof db>, "insert">, runId: string, eve
     .values({
       id: runId,
       title: first.run.title,
-      status: events.flatMap((e) => statusIn(e) ?? []).at(-1) ?? "failed",
+      status: lastStatus(events),
       branch: "main",
       budgetCents: Math.round(first.run.budget.limitUsd * 100),
       worktree: !events.some((e) => e.type === "run.updated" && e.patch.inPlace),
