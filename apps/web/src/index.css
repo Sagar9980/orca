@@ -18,8 +18,8 @@
 }
 
 /* Inside a run the sidebar (data-folded) shrinks to an icon strip until it's hovered or focused. `folded:` styles
-   the sidebar and its contents while it's narrow. */
-@custom-variant folded (&:where([data-folded]:not(:hover, :focus-within), [data-folded]:not(:hover, :focus-within) *));
+   the sidebar and its contents while it's narrow. "shut" keeps it narrow under the pointer, after a run is picked. */
+@custom-variant folded (&:where([data-folded]:not(:hover, :focus-within), [data-folded]:not(:hover, :focus-within) *, [data-folded="shut"], [data-folded="shut"] *));
 
 :root {
   --background: #08131c;

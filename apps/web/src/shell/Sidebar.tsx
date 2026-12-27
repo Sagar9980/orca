@@ -63,6 +63,8 @@ export function Sidebar({ route, user, pin, folded, onToggleTheme }: Props & { f
   const { projects, loaded, error } = useProjects();
   const [open, setOpen] = useState(readOpen);
   const [menu, setMenu] = useState(false);
+  // Picking a run folds the sidebar at once, though the pointer is still on it. It opens again on the next hover.
+  const [shut, setShut] = useState(false);
   const addRef = useRef<HTMLButtonElement>(null);
   const activeSlug = route.view === "home" ? null : route.slug;
 
@@ -79,8 +81,14 @@ export function Sidebar({ route, user, pin, folded, onToggleTheme }: Props & { f
 
   return (
     <nav
-      className="absolute inset-y-0 left-0 w-full overflow-hidden border-r bg-panel transition-[width,box-shadow] duration-180 data-folded:hover:w-[264px] data-folded:hover:shadow-[18px_0_40px_-22px_rgba(0,0,0,0.6)] data-folded:focus-within:w-[264px] data-folded:focus-within:shadow-[18px_0_40px_-22px_rgba(0,0,0,0.6)] motion-reduce:transition-none"
-      data-folded={folded || undefined}
+      className={cn(
+        "absolute inset-y-0 left-0 w-full overflow-hidden border-r bg-panel transition-[width,box-shadow] duration-180 motion-reduce:transition-none",
+        !shut &&
+          "data-folded:hover:w-[264px] data-folded:hover:shadow-[18px_0_40px_-22px_rgba(0,0,0,0.6)] data-folded:focus-within:w-[264px] data-folded:focus-within:shadow-[18px_0_40px_-22px_rgba(0,0,0,0.6)]",
+      )}
+      data-folded={folded ? (shut ? "shut" : true) : undefined}
+      onPointerLeave={() => setShut(false)}
+      onFocus={() => setShut(false)}
       aria-label="Projects and runs"
     >
       <div className="flex h-full w-[264px] flex-col gap-0.5 px-2.5 pb-2.5 folded:w-[60px] folded:items-center max-[780px]:w-full">
@@ -184,6 +192,12 @@ export function Sidebar({ route, user, pin, folded, onToggleTheme }: Props & { f
                         className={cn(row, "min-h-[30px] py-[5px] text-[13px]")}
                         title={`${r.title} · ${RUN_STATUS_LABEL[r.status]}`}
                         aria-current={route.view === "run" && route.runId === r.id ? "page" : undefined}
+                        onClick={(e) => {
+                          // A key press keeps its place in the list; only a click lets go of the sidebar.
+                          if (e.detail === 0) return;
+                          e.currentTarget.blur();
+                          setShut(true);
+                        }}
                       >
                         <StatusDot status={r.status} />
                         <span className={label}>{r.title}</span>
