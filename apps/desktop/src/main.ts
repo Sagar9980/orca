@@ -296,7 +296,9 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   void stopAllRuns().finally(() => {
     if (reopen) app.relaunch();
-    app.quit();
+    // Only once this event is over: with no runs to wait for, quitting right here runs inside the quit that
+    // preventDefault cancels, and a window that is slow to close then leaves Orca open without one.
+    setImmediate(() => app.quit());
   });
 });
 
