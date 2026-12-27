@@ -10,3 +10,5 @@ user would notice; `pnpm release` moves them under the new version, and they bec
 - Runs use your own Claude Code login, or an API key saved in Settings.
 - Installers for macOS (Apple silicon and Intel) and Windows.
 - Settings shows which version you have.
+- Orca quits on the first Command-Q.
+- The sidebar folds once you pick a run from it.
