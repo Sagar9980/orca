@@ -1,7 +1,7 @@
 {
   "name": "@orca/desktop",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Plans, builds and checks your idea with a team of AI agents.",
   "author": "Orca",
   "main": "dist/main.js",

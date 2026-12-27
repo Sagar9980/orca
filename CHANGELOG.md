@@ -5,6 +5,8 @@ user would notice; `pnpm release` moves them under the new version, and they bec
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-27
+
 - Orca runs on its own after install: no server, database or account.
 - Projects, runs and run history are kept on your computer, and runs from earlier development builds are brought in.
 - Runs use your own Claude Code login, or an API key saved in Settings.
