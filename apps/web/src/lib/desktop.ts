@@ -81,6 +81,14 @@ export interface ClaudeModel {
   efforts: Effort[];
 }
 
+export interface VersionInfo {
+  version: string;
+  /** False for a build that isn't signed, which can't replace itself. */
+  updatesItself: boolean;
+  /** A newer version that installs when Orca quits. */
+  ready: string | null;
+}
+
 /** What the desktop app's preload script exposes. Absent in a normal browser. */
 export interface DesktopBridge {
   /** Opens the system folder picker. Null when the user cancels. */
@@ -96,6 +104,7 @@ export interface DesktopBridge {
   removeProject(id: string): Promise<void>;
   /** Saves a new run; runStart starts it. */
   createRun(projectId: string, input: CreateRunInput): Promise<RunSummary>;
+  version(): Promise<VersionInfo>;
   /** Colors the window's own title bar and buttons to match the page. */
   setTheme(theme: "light" | "dark" | "system"): Promise<void>;
   /** Starts Claude Code without a prompt to see who is signed in. Takes a moment; costs nothing. */

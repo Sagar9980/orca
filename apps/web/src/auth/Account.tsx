@@ -7,6 +7,7 @@ import {
   type ClaudeLoginStatus,
   type DesktopBridge,
   type KeyStatus,
+  type VersionInfo,
   type ListedModel,
 } from "../lib/desktop";
 import { cn } from "../lib/utils";
@@ -82,8 +83,31 @@ export function Settings({ bridge }: { bridge: DesktopBridge }) {
         {APIKeySections.map((section) => (
           <ApiKeySection key={section.provider} bridge={bridge} {...section} />
         ))}
+        <Version bridge={bridge} />
       </main>
     </div>
+  );
+}
+
+function Version({ bridge }: { bridge: DesktopBridge }) {
+  const [info, setInfo] = useState<VersionInfo | null>(null);
+  useEffect(() => {
+    bridge.version().then(setInfo, () => {});
+  }, [bridge]);
+  if (!info) return null;
+  return (
+    <p className="text-[13px] text-muted-foreground">
+      Orca {info.version}.{" "}
+      {info.ready ? (
+        `Version ${info.ready} is ready and installs when you quit.`
+      ) : info.updatesItself ? (
+        "It updates itself."
+      ) : (
+        <a href="https://github.com/Sagar9980/orca/releases" target="_blank" rel="noreferrer" className="underline">
+          See new versions
+        </a>
+      )}
+    </p>
   );
 }
 

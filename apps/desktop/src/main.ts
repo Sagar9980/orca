@@ -27,6 +27,7 @@ import {
   stopRuns,
 } from "./runs";
 import { useShellPath } from "./shellPath";
+import { versionInfo, watchForUpdates } from "./updates";
 
 /** The Vite dev server. An installed app only ever shows its own page. */
 const DEV_URL = app.isPackaged ? undefined : process.env.ORCA_DEV_URL;
@@ -148,6 +149,11 @@ function registerBridge() {
   ipcMain.handle(
     "orca:runs-create",
     guard((_event, projectId: unknown, input: unknown) => createRun(projectId, input)),
+  );
+
+  ipcMain.handle(
+    "orca:version",
+    guard(() => versionInfo()),
   );
 
   // The page's theme: "light" or "dark" when the user picked one, "system" to follow the OS.
@@ -333,6 +339,7 @@ void app.whenReady().then(async () => {
   servePage(app.isPackaged ? path.join(app.getAppPath(), "web") : path.join(__dirname, "../../web/dist"));
   registerBridge();
   createWindow();
+  watchForUpdates();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

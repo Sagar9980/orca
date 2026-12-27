@@ -1,0 +1,161 @@
+# Pushing a version tag (`pnpm release`, see contexts/local-first.md) builds the desktop app's installers and puts them
+# on a draft GitHub Release. Nobody sees it until it is published by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  check:
+    # The engine's browser tests need Google Chrome, which GitHub's runners have.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    outputs:
+      notes: ${{ steps.version.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Check the tag against the app's version
+        id: version
+        run: |
+          notes=$(node apps/desktop/scripts/release.mts check "$TAG")
+          { echo "notes<<END_OF_NOTES"; echo "$notes"; echo "END_OF_NOTES"; } >> "$GITHUB_OUTPUT"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  draft:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NOTES: ${{ needs.check.outputs.notes }}
+    steps:
+      - name: Create the draft release
+        run: |
+          # Already there when the whole workflow is run again.
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [ "$draft" = false ]; then
+            echo "::error::$TAG is already published. Release a new version instead."
+            exit 1
+          elif [ "$draft" = true ]; then
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" --draft --verify-tag --title "Orca ${TAG#v}" --notes "$NOTES"
+          fi
+
+  # Two separate jobs, so a build that fails on one system leaves the other's installers on the draft. "Re-run failed
+  # jobs" then adds the missing ones.
+  mac:
+    needs: draft
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - name: Build, and sign when the secrets are there
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          missing=""
+          for name in MAC_CSC_LINK MAC_CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -z "$missing" ]; then
+            export CSC_LINK="$MAC_CSC_LINK" CSC_KEY_PASSWORD="$MAC_CSC_KEY_PASSWORD"
+          else
+            echo "::warning title=macOS app not signed::It won't update itself and macOS warns on opening it. Missing secrets:$missing"
+            unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          fi
+          pnpm package --mac
+      - name: Add to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          cd apps/desktop/release
+          files=(*.dmg)
+          # Only a signed build makes the zip, and installed apps update from it.
+          zips=(*.zip)
+          if [ ${#zips[@]} -gt 0 ]; then files+=(*.zip *.zip.blockmap latest-mac.yml); fi
+          gh release upload "$TAG" "${files[@]}" --clobber
+
+  windows:
+    needs: draft
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - name: Build, and sign when the secrets are there
+        id: build
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          missing=""
+          for name in WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -z "$missing" ]; then
+            export CSC_LINK="$WIN_CSC_LINK" CSC_KEY_PASSWORD="$WIN_CSC_KEY_PASSWORD"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Windows app not signed::It won't update itself and SmartScreen warns on opening it. Missing secrets:$missing"
+          fi
+          unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+          pnpm package --win
+      - name: Add to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SIGNED: ${{ steps.build.outputs.signed }}
+        run: |
+          cd apps/desktop/release
+          files=(*-setup.exe)
+          if [ "$SIGNED" = true ]; then files+=(*-setup.exe.blockmap latest.yml); fi
+          gh release upload "$TAG" "${files[@]}" --clobber

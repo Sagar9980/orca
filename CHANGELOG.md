@@ -1,0 +1,12 @@
+# Changelog
+
+What changed in each version of the Orca desktop app, newest first. Add a line under "Unreleased" with each change a
+user would notice; `pnpm release` moves them under the new version, and they become the release's notes on GitHub.
+
+## Unreleased
+
+- Orca runs on its own after install: no server, database or account.
+- Projects, runs and run history are kept on your computer, and runs from earlier development builds are brought in.
+- Runs use your own Claude Code login, or an API key saved in Settings.
+- Installers for macOS (Apple silicon and Intel) and Windows.
+- Settings shows which version you have.

@@ -10,7 +10,7 @@
     "dev:fake": "cross-env ORCA_FAKE_MODEL=1 pnpm dev",
     "build": "tsc -p tsconfig.json",
     "start": "electron .",
-    "package": "pnpm --filter @orca/shared --filter @orca/engine --filter @orca/web --filter @orca/desktop build && electron-builder",
+    "package": "pnpm --filter @orca/shared --filter @orca/engine --filter @orca/web --filter @orca/desktop build && electron-builder --publish never",
     "typecheck": "pnpm --filter @orca/engine build && tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate"
@@ -18,7 +18,8 @@
   "dependencies": {
     "@orca/engine": "workspace:*",
     "@orca/shared": "workspace:*",
-    "drizzle-orm": "1.0.0-rc.6"
+    "drizzle-orm": "1.0.0-rc.6",
+    "electron-updater": "6.8.12"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
