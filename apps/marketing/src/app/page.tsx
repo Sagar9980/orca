@@ -22,6 +22,9 @@ const agents = TASKS.map((label, i) => {
   };
 });
 
+/** GitHub's newest published release, with the installers. */
+const DOWNLOAD = "https://github.com/Sagar9980/orca/releases/latest";
+
 const CHAT: [who: "you" | "orca", text: string][] = [
   ["you", "Add payments to my app."],
   ["orca", "Stripe fits your stack. Go with it?"],
@@ -87,6 +90,16 @@ export default function Home() {
             Tell Orca what you want built, in plain words. It plans the work, runs a team of AI agents, and checks the
             results itself. It only comes back to you for what only you can decide.
           </p>
+
+          <div className={styles.get}>
+            <a className={styles.download} href={DOWNLOAD}>
+              Download for Mac
+            </a>
+            <p className={styles.fine}>
+              Early version, not signed by Apple yet: if macOS blocks it, choose Open Anyway in Privacy &amp; Security.
+              Runs on your own Claude Code login or API key.
+            </p>
+          </div>
 
           <ol className={styles.chat} aria-label="An example exchange with Orca">
             {CHAT.map(([who, text], i) => (
