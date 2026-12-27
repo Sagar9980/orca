@@ -2,10 +2,13 @@ import { contextBridge, ipcRenderer } from "electron";
 
 // The only desktop features the web app can reach. Each call is checked again in the main process.
 contextBridge.exposeInMainWorld("orca", {
-  device: () => ipcRenderer.invoke("orca:device"),
   chooseFolder: () => ipcRenderer.invoke("orca:choose-folder"),
   inspectFolder: (folder: string) => ipcRenderer.invoke("orca:inspect-folder", folder),
   initGit: (folder: string) => ipcRenderer.invoke("orca:init-git", folder),
+  projects: () => ipcRenderer.invoke("orca:projects-list"),
+  addProject: (folder: string) => ipcRenderer.invoke("orca:projects-add", folder),
+  removeProject: (id: string) => ipcRenderer.invoke("orca:projects-remove", id),
+  createRun: (projectId: string, input: unknown) => ipcRenderer.invoke("orca:runs-create", projectId, input),
   setTheme: (theme: string) => ipcRenderer.invoke("orca:set-theme", theme),
   claudeLogin: () => ipcRenderer.invoke("orca:claude-login"),
   keyStatus: (provider: string) => ipcRenderer.invoke("orca:key-status", provider),

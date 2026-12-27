@@ -1,8 +1,9 @@
 import { useEffect, useRef, type ComponentType } from "react";
 import { authClient } from "./auth/client";
-import { Account } from "./auth/Account";
+import { Account, Settings } from "./auth/Account";
 import { Boot } from "./components/Boot";
 import { ForgotPassword, Goodbye, ResetPassword, SignIn, SignUp } from "./auth/pages";
+import { desktop, type DesktopBridge } from "./lib/desktop";
 import { useTheme } from "./lib/hooks";
 import { resetProjects } from "./projects/store";
 import { Link, navigate, useLocation } from "./router";
@@ -33,6 +34,21 @@ function shellRoute(path: string): ShellRoute | null {
 }
 
 export function App() {
+  return desktop ? <DesktopApp bridge={desktop} /> : <WebApp />;
+}
+
+/** Everything is on this computer, so there is no sign-in and the server is never asked for anything. */
+function DesktopApp({ bridge }: { bridge: DesktopBridge }) {
+  const toggleTheme = useTheme();
+  const { path } = useLocation();
+  const route = shellRoute(path);
+  if (path === "/account") return <Settings bridge={bridge} />;
+  if (!route) return <NotFound />;
+  return <Shell route={route} user={null} onToggleTheme={toggleTheme} />;
+}
+
+/** In a browser: projects come from the server, so it needs an account. */
+function WebApp() {
   const toggleTheme = useTheme();
   const { path } = useLocation();
   const { data: session, isPending, error } = authClient.useSession();

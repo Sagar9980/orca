@@ -2,23 +2,30 @@
   "name": "@orca/desktop",
   "private": true,
   "version": "0.0.1",
+  "description": "Plans, builds and checks your idea with a team of AI agents.",
+  "author": "Orca",
   "main": "dist/main.js",
   "scripts": {
     "dev": "pnpm --filter @orca/shared --filter @orca/engine build && tsc -p tsconfig.json && wait-on tcp:5173 && cross-env ORCA_DEV_URL=http://localhost:5173 electron .",
     "dev:fake": "cross-env ORCA_FAKE_MODEL=1 pnpm dev",
     "build": "tsc -p tsconfig.json",
     "start": "electron .",
+    "package": "pnpm --filter @orca/shared --filter @orca/engine --filter @orca/web --filter @orca/desktop build && electron-builder",
     "typecheck": "pnpm --filter @orca/engine build && tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
     "@orca/engine": "workspace:*",
-    "@orca/shared": "workspace:*"
+    "@orca/shared": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.6"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "cross-env": "^7.0.3",
+    "drizzle-kit": "1.0.0-rc.6",
     "electron": "^45.2.3",
+    "electron-builder": "26.18.0",
     "vitest": "^5.1.0",
     "wait-on": "^8.0.0"
   }

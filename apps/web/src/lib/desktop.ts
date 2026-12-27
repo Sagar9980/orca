@@ -1,4 +1,13 @@
-import type { BranchChanges, ClientCommand, DeviceInfo, FolderInfo, LandAction, RunEvent } from "@orca/shared";
+import type {
+  BranchChanges,
+  ClientCommand,
+  CreateRunInput,
+  FolderInfo,
+  LandAction,
+  Project,
+  RunEvent,
+  RunSummary,
+} from "@orca/shared";
 
 /** What the page asks the desktop app to run. */
 export interface DesktopRunInput {
@@ -74,12 +83,19 @@ export interface ClaudeModel {
 
 /** What the desktop app's preload script exposes. Absent in a normal browser. */
 export interface DesktopBridge {
-  device(): Promise<DeviceInfo>;
   /** Opens the system folder picker. Null when the user cancels. */
   chooseFolder(): Promise<FolderInfo | null>;
   inspectFolder(folder: string): Promise<FolderInfo | null>;
   /** Only works on a folder picked with chooseFolder in this session. */
   initGit(folder: string): Promise<FolderInfo>;
+  /** The projects and runs kept on this computer. */
+  projects(): Promise<Project[]>;
+  /** Connects a folder picked with chooseFolder in this session, or finds the project already in it. */
+  addProject(folder: string): Promise<{ project: Project; existed: boolean }>;
+  /** Forgets the project and its runs, and stops the ones still going. */
+  removeProject(id: string): Promise<void>;
+  /** Saves a new run; runStart starts it. */
+  createRun(projectId: string, input: CreateRunInput): Promise<RunSummary>;
   /** Colors the window's own title bar and buttons to match the page. */
   setTheme(theme: "light" | "dark" | "system"): Promise<void>;
   /** Starts Claude Code without a prompt to see who is signed in. Takes a moment; costs nothing. */
@@ -93,7 +109,7 @@ export interface DesktopBridge {
   saveModel(provider: string, model: string): Promise<ModelList>;
   /** The next run uses Claude Code again, until a model is picked. */
   clearModel(): Promise<void>;
-  /** The run's events so far; none if it hasn't started in this app session. */
+  /** The run's events so far; none if it never started. */
   runAttach(runId: string): Promise<RunEvent[]>;
   /** Starts a real agent run, unless it is already going. Returns its events so far. */
   runStart(input: DesktopRunInput): Promise<RunEvent[]>;
@@ -113,14 +129,6 @@ declare global {
 }
 
 export const desktop: DesktopBridge | null = window.orca ?? null;
-
-let devicePromise: Promise<DeviceInfo | null> | null = null;
-
-/** This computer, when running in the desktop app. */
-export function getDevice(): Promise<DeviceInfo | null> {
-  devicePromise ??= desktop ? desktop.device().catch(() => null) : Promise.resolve(null);
-  return devicePromise;
-}
 
 /** Electron's IPC wraps errors as "Error invoking remote method 'x': Error: message". */
 export function bridgeError(err: unknown): string {

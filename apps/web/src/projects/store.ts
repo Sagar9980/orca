@@ -1,9 +1,16 @@
 import { useSyncExternalStore } from "react";
-import type { CreateLocalProjectInput, CreateRunInput, FolderInfo, Project, RunStatus, RunSummary } from "@orca/shared";
+import type { CreateRunInput, FolderInfo, Project, RunStatus, RunSummary } from "@orca/shared";
 import { api } from "../lib/api";
-import { getDevice } from "../lib/desktop";
+import { bridgeError, desktop } from "../lib/desktop";
 
-// The signed-in user's projects and runs, shared by the sidebar, start screens and workspace.
+// The user's projects and runs, shared by the sidebar, start screens and workspace. In the desktop app they are on
+// this computer, with no account; in a browser they come from the server.
+
+/** A call to the desktop app, with Electron's wrapping taken off its errors. */
+const local = <T,>(call: Promise<T>): Promise<T> =>
+  call.catch((err: unknown) => {
+    throw new Error(bridgeError(err));
+  });
 
 interface State {
   projects: Project[];
@@ -33,8 +40,11 @@ let generation = 0;
 export function refreshProjects(): Promise<void> {
   if (inflight) return inflight;
   const gen = generation;
-  const request: Promise<void> = api<{ projects: Project[] }>("/api/projects")
-    .then(({ projects }) => {
+  const list = desktop
+    ? local(desktop.projects())
+    : api<{ projects: Project[] }>("/api/projects").then(({ projects }) => projects);
+  const request: Promise<void> = list
+    .then((projects) => {
       if (gen === generation) set({ projects, loaded: true, error: null });
     })
     .catch((err: Error) => {
@@ -56,25 +66,17 @@ export function resetProjects() {
 
 export const findProject = (slug: string) => state.projects.find((p) => p.slug === slug);
 
-/** Connects a folder the user picked in the desktop app. */
-export async function addLocalProject(folder: FolderInfo): Promise<Project> {
-  const device = await getDevice();
-  if (!device) throw new Error("Folders can only be added from the Orca desktop app.");
-  const input: CreateLocalProjectInput = {
-    source: "local",
-    name: folder.name,
-    path: folder.path,
-    defaultBranch: folder.branch ?? "main",
-    githubRepo: folder.githubRepo,
-    device,
-  };
-  const { project } = await api<{ project: Project }>("/api/projects", { method: "POST", body: input });
-  set({ projects: [project, ...state.projects] });
-  return project;
+/** Connects a folder the user picked in the desktop app, or finds the project already in it (`existed`). */
+export async function addLocalProject(folder: FolderInfo): Promise<{ project: Project; existed: boolean }> {
+  if (!desktop) throw new Error("Folders can only be added from the Orca desktop app.");
+  const added = await local(desktop.addProject(folder.path));
+  set({ projects: [added.project, ...state.projects.filter((p) => p.id !== added.project.id)] });
+  return added;
 }
 
 export async function removeProject(id: string): Promise<void> {
-  await api(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (desktop) await local(desktop.removeProject(id));
+  else await api(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
   set({ projects: state.projects.filter((p) => p.id !== id) });
 }
 
@@ -105,10 +107,14 @@ export const willStartOnOpen = (runId: string) => startOnOpen.has(runId);
 export const takeStartOnOpen = (runId: string) => startOnOpen.delete(runId);
 
 export async function startRun(projectId: string, input: CreateRunInput): Promise<RunSummary> {
-  const { run } = await api<{ run: RunSummary }>(`/api/projects/${encodeURIComponent(projectId)}/runs`, {
-    method: "POST",
-    body: input,
-  });
+  const run = desktop
+    ? await local(desktop.createRun(projectId, input))
+    : (
+        await api<{ run: RunSummary }>(`/api/projects/${encodeURIComponent(projectId)}/runs`, {
+          method: "POST",
+          body: input,
+        })
+      ).run;
   startOnOpen.add(run.id);
   set({
     projects: state.projects.map((p) => (p.id === projectId ? { ...p, runs: [run, ...p.runs] } : p)),
@@ -117,17 +123,13 @@ export async function startRun(projectId: string, input: CreateRunInput): Promis
 }
 
 /**
- * Saves how a run is going (running, needs you, done, failed...), so the run list shows it after a reload. The
- * list updates right away; the server only gets the change, and a failed save is retried with the next one.
+ * Shows how a run is going (running, needs you, done, failed...) in the run list. The desktop app saves it with the
+ * run's events; runs in a browser are the demo and aren't saved.
  */
-export async function saveRunStatus(projectId: string, runId: string, status: RunStatus): Promise<void> {
+export function showRunStatus(projectId: string, runId: string, status: RunStatus) {
   set({
     projects: state.projects.map((p) =>
       p.id === projectId ? { ...p, runs: p.runs.map((r) => (r.id === runId ? { ...r, status } : r)) } : p,
     ),
   });
-  await api(`/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}`, {
-    method: "PATCH",
-    body: { status },
-  }).catch(() => {});
 }

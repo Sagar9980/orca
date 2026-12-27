@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { Project, RunStatus } from "@orca/shared";
-import { ChevronIcon, ComposeIcon, OrcaMark, PlusIcon, SidebarIcon, ThemeIcon } from "../components/icons";
+import { ChevronIcon, ComposeIcon, GearIcon, OrcaMark, PlusIcon, SidebarIcon, ThemeIcon } from "../components/icons";
 import { StatusDot } from "../components/StatusDot";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
@@ -14,7 +14,8 @@ import type { ShellRoute } from "./Shell";
 
 interface Props {
   route: ShellRoute;
-  user: { name: string; email: string };
+  /** Null in the desktop app, which needs no account. */
+  user: { name: string; email: string } | null;
   /** Shown only in a workspace, where the sidebar can fold into an icon strip. */
   pin: { pinned: boolean; toggle: () => void } | null;
   onToggleTheme: () => void;
@@ -74,7 +75,7 @@ export function Sidebar({ route, user, pin, folded, onToggleTheme }: Props & { f
       return copy;
     });
 
-  const name = user.name || user.email;
+  const name = user ? user.name || user.email : "Settings";
 
   return (
     <nav
@@ -196,9 +197,9 @@ export function Sidebar({ route, user, pin, folded, onToggleTheme }: Props & { f
         </div>
 
         <div className="flex w-full flex-none items-center gap-1 border-t pt-2">
-          <Link to="/account" className={row} title="Account settings">
-            <span className="grid size-6 flex-none place-items-center rounded-[7px] bg-[color-mix(in_oklab,var(--color-primary)_15%,var(--color-card))] font-mono text-[10px] leading-none font-semibold text-primary">
-              {initials(name)}
+          <Link to="/account" className={row} title={user ? "Account settings" : "Settings"}>
+            <span className="grid size-6 flex-none place-items-center rounded-[7px] bg-[color-mix(in_oklab,var(--color-primary)_15%,var(--color-card))] font-mono text-[10px] leading-none font-semibold text-primary [&_svg]:size-3.5">
+              {user ? initials(name) : <GearIcon />}
             </span>
             <span className={label}>{name}</span>
           </Link>

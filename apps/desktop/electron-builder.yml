@@ -1,0 +1,51 @@
+# Builds the installers into release/: `pnpm package` at the repo root. Not signed yet, see contexts/local-first.md.
+appId: app.orca.desktop
+productName: Orca
+# The data folder is named after productName. Without it an installed Orca would use the development app's,
+# "@orca/desktop".
+extraMetadata:
+  name: orca
+  productName: Orca
+directories:
+  output: release
+  buildResources: assets
+icon: assets/icon.png
+
+files:
+  - dist
+  - drizzle
+  - assets/icon.png
+  - package.json
+  # The web app, served to the window by src/page.ts.
+  - from: ../web/dist
+    to: web
+  # Never a key from packages/engine/.env, and nothing of the engine but its build.
+  - "!**/.env*"
+  - "!node_modules/@orca/*/{src,test,evals,fixtures}{,/**}"
+  # Claude Code itself (300 MB, not ours to redistribute): runs use the copy the user installed and signed in to.
+  - "!node_modules/@anthropic-ai/claude-agent-sdk-*{,/**}"
+  - "!**/*.{map,d.ts,d.mts,d.cts}"
+
+# No native modules to rebuild: SQLite is Electron's own.
+npmRebuild: false
+
+mac:
+  category: public.app-category.developer-tools
+  target:
+    target: dmg
+    arch: [arm64, x64]
+  # Signed for this computer only ("ad hoc"), which Apple silicon needs to run it at all. A Developer ID certificate
+  # replaces these two lines, together with notarization.
+  identity: "-"
+  hardenedRuntime: false
+  artifactName: Orca-${version}-${arch}.${ext}
+
+# Not tried yet: the installer has to be built on Windows (its compiler crashes on Apple silicon).
+win:
+  target:
+    target: nsis
+    arch: [x64]
+  artifactName: Orca-${version}-${arch}-setup.${ext}
+nsis:
+  oneClick: true
+  perMachine: false

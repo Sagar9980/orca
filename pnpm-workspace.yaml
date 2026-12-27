@@ -9,3 +9,5 @@ engineStrict: true
 # Electron has no install script: it downloads its binary the first time it runs.
 allowBuilds:
   esbuild: true
+  # Only for Squirrel installers; Orca's Windows installer is NSIS.
+  electron-winstaller: false

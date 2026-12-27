@@ -71,6 +71,7 @@ export const CaretIcon = () => <Stroke d="m4 6 4 4 4-4" width={2} />;
 export const ArrowUpIcon = () => <Stroke d="M8 13V3M3.5 7.5 8 3l4.5 4.5" width={2} />;
 export const SidebarIcon = () => <Stroke d="M3.5 2.5h9a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4a1.5 1.5 0 0 1 1.5-1.5zM6.5 2.5v11" width={1.5} />;
 export const MenuIcon = () => <Stroke d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />;
+export const GearIcon = () => <Stroke d="M8 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4" width={1.5} />;
 export const CheckIcon = () => <Stroke d="m3 8.5 3.2 3L13 4.5" width={2} />;
 
 export function ModelIcon() {

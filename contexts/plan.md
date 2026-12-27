@@ -106,7 +106,7 @@ app alongside the CLI, which stays as a quick way to debug the engine on its own
 
 ### Phase D: Live in the UI
 
-- [x] Settings screen for the API key, stored with `safeStorage` (Account page, `apps/desktop/src/apiKey.ts`). In
+- [x] Settings screen for the API key, stored with `safeStorage` (Settings page, `apps/desktop/src/apiKey.ts`). In
       development `packages/engine/.env` still works when no key is saved.
 - [x] Run the engine in the desktop app (`apps/desktop/src/runs.ts`). IPC calls `orca:run-start`, `orca:run-attach`
       and `orca:run-command`, plus the `orca:run-event` channel. Same `fromOrca` guard as today.
@@ -203,6 +203,9 @@ how a node gets its answer.
 ---
 
 ## 7. Not doing yet
+
+Where Orca's data lives (local SQLite first, an optional sync service later) is planned in
+[local-first.md](local-first.md).
 
 - Hosted / cloud runs and "Orca pays" billing.
 - LangSmith or LangGraph Platform; printed logs and our own events come first.
