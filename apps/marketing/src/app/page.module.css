@@ -45,6 +45,17 @@
   animation: rise 0.9s 0.16s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
+/* Download */
+.get { margin: 30px 0 0; max-width: 31rem; animation: rise 0.9s 0.2s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.download {
+  display: inline-block; padding: 14px 22px; border-radius: 12px;
+  background: linear-gradient(100deg, var(--accent), var(--mint)); color: #04121a;
+  font-weight: 600; font-size: 15px; text-decoration: none; transition: filter 0.15s;
+}
+.download:hover { filter: brightness(1.08); }
+.download:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.fine { margin: 12px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+
 /* Example exchange */
 .chat {
   list-style: none; margin: 38px 0 0; padding: 18px 20px; max-width: 31rem;
@@ -123,7 +134,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .eyebrow, .title, .lede, .chat, .sonar, .line { animation: none; opacity: 1; }
+  .eyebrow, .title, .lede, .get, .chat, .sonar, .line { animation: none; opacity: 1; }
   .dot, .sweep, .agentCore { animation: none; }
   .ping, .packet, .agentHalo { display: none; }
 }
