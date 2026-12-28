@@ -3,7 +3,7 @@ import { autoUpdater } from "electron-updater";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-// New versions come from the repo's GitHub Releases. Only a signed build updates itself: electron-builder.js marks it
+// New versions come from the repo's GitHub Releases. Only a signed build updates itself: electron-builder.cjs marks it
 // with `autoUpdate` in its package.json.
 
 const HOURS = 60 * 60 * 1000;

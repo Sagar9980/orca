@@ -1,5 +1,8 @@
 // Builds the installers into release/: `pnpm package` at the repo root. Releases are built by
 // .github/workflows/release.yml, see contexts/local-first.md.
+//
+// Not .js: Windows looks for `electron-builder` in the current folder first, so it would open this file with its own
+// script host instead of the packager, build nothing and report success.
 
 // Set by the release workflow when it has a certificate. Without one the app still builds, but it can't update itself:
 // macOS refuses to, and on Windows nothing would prove an update came from us.
