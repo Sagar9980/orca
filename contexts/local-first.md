@@ -60,7 +60,7 @@ As built:
 - `apps/web/src/App.tsx`: the desktop app has no sign-in and never calls the server. `/account` shows Settings there
   (Claude Code login and API keys). Sign-in for sync isn't mentioned until it exists.
 - `packages/shared`: unchanged; `Project` and `RunSummary` never had a `userId`.
-- Packaging: `apps/desktop/electron-builder.js`, `pnpm package`. `.env` files, tests and evals are left out. So is the
+- Packaging: `apps/desktop/electron-builder.cjs`, `pnpm package`. `.env` files, tests and evals are left out. So is the
   Agent SDK's own copy of Claude Code (300 MB, and not ours to redistribute): runs use the Claude Code the user
   installed, or an API key.
 
@@ -118,7 +118,7 @@ Settings page take it from there. The other packages' versions mean nothing. Add
 macOS and Windows build separately, so one failing keeps the other's installers; "Re-run failed jobs" adds the missing
 ones. Never reuse a published version: fix it in the next patch.
 
-Signing is one switch, `CSC_LINK` in `apps/desktop/electron-builder.js`. The workflow sets it when a system's
+Signing is one switch, `CSC_LINK` in `apps/desktop/electron-builder.cjs`. The workflow sets it when a system's
 repository secrets are all there. Otherwise it builds unsigned, says so on the run's page, and leaves auto-update off:
 
 | Secret                                    | What it is                                                                  |
@@ -129,7 +129,7 @@ repository secrets are all there. Otherwise it builds unsigned, says so on the r
 | `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`    | Windows code-signing certificate as a base64 `.pfx`, and its password       |
 
 Windows certificates are now mostly sold on a hardware token or as a cloud service, with no `.pfx` to export. Check
-before buying one; a cloud service needs its own signing settings in `electron-builder.js`.
+before buying one; a cloud service needs its own signing settings in `electron-builder.cjs`.
 
 Updates need the repository to stay public. Installed apps can't read a private one's releases without a token, and a
 token must never ship in the app.

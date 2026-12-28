@@ -5,6 +5,8 @@ user would notice; `pnpm release` moves them under the new version, and they bec
 
 ## Unreleased
 
+- A Windows installer, which 0.1.0 was missing.
+
 ## 0.1.0 - 2026-12-27
 
 - Orca runs on its own after install: no server, database or account.
