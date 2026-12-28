@@ -67,6 +67,9 @@ refused (`engineStrict` in `pnpm-workspace.yaml`).
   repos, so they cost nothing; `pnpm --filter @orca/engine test:watch` while working on the engine.
 - `pnpm package`: installers in `apps/desktop/release` (`--mac dmg --arm64` for one). Unsigned for now. Start any build
   on a throwaway data folder with `--user-data-dir=<folder>`.
+- `pnpm release patch|minor|major [--dry-run]`: sets the desktop app's version, dates `CHANGELOG.md`, commits and tags,
+  on an up-to-date `main`. Pushing the tag builds a draft GitHub Release. Add a line to `CHANGELOG.md` with each change
+  a user would notice. Steps and signing secrets: [contexts/local-first.md](contexts/local-first.md).
 - `pnpm --filter @orca/server db:generate` / `db:migrate`: the server's Drizzle migrations.
   `pnpm --filter @orca/desktop db:generate`: the desktop app's, which run by themselves when it opens.
 - Env: copy `apps/server/.env.example` and `apps/web/.env.example` to `.env`. Never commit `.env`.
