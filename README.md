@@ -209,3 +209,29 @@ Questions are batched, short, and answerable in one tap where possible.
 ## 12. Next Step
 
 Choose the tech stack: language and runtime for the orchestrator, the agent execution and sandbox layer, browser automation, the model provider(s), the memory store, and the UI surface (CLI first, then web). To be planned next.
+
+## 13. Commands
+
+Needs Node 26 and pnpm 12. Run these at the root of the repo.
+
+| Command                        | What it does                                                               |
+| ------------------------------ | -------------------------------------------------------------------------- |
+| `pnpm install`                 | Installs everything                                                        |
+| `pnpm dev`                     | Runs the server, web app and desktop app together                          |
+| `pnpm dev:fake`                | The same, with agents on scripted replies, so it costs nothing             |
+| `pnpm typecheck`               | Typechecks every package                                                   |
+| `pnpm test`                    | Runs every test, offline                                                   |
+| `pnpm package`                 | Builds the desktop installers into `apps/desktop/release`                  |
+| `pnpm release minor --dry-run` | Shows the next version and its notes, and changes nothing                  |
+| `pnpm release minor`           | Sets the version, dates `CHANGELOG.md`, commits and tags. It doesn't push  |
+
+To release a new version of the desktop app:
+
+1. Add a line under "Unreleased" in `CHANGELOG.md` for each change a user would notice, and get it onto `main`.
+2. On an up-to-date `main`, run `pnpm release minor --dry-run`, then `pnpm release minor`. Use `patch` for fixes only,
+   `major` for a big change, or an exact version like `1.2.3`.
+3. Push with the line it prints, such as `git push --atomic origin main v0.2.0`. GitHub runs the tests and builds the
+   installers onto a draft release.
+4. Try the installers from the draft, then publish it on GitHub. Nobody can download it before that.
+
+Signing and what to do when a build fails: [contexts/local-first.md](contexts/local-first.md), "Making a release".

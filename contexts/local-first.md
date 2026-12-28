@@ -6,8 +6,8 @@ across devices and phone notifications, never for code. This is how t3code is bu
 `~/.t3/userdata/statev2.sqlite`, and an optional relay for connecting devices), and it is what `plan.md` already
 assumes for checkpoints.
 
-**Status (26 December 2026):** phases 1 and 2 are done. Phase 3 has an unsigned macOS `.dmg` and a release workflow
-that hasn't run on GitHub yet. Built with SQLite rather than a bundled Postgres: a file needs no process, port or
+**Status (28 December 2026):** phases 1 and 2 are done. Phase 3 has a release workflow; its first run (`v0.1.0`) built
+the unsigned macOS installers but failed to add the Windows one to the draft. Built with SQLite rather than a bundled Postgres: a file needs no process, port or
 upgrade path of its own.
 
 ## 1. Decisions
@@ -98,7 +98,8 @@ Each phase ends with something we can see working.
 - [ ] Signing: Apple Developer ID with notarization; a Windows code-signing certificate.
 - [x] Auto-update with electron-updater from GitHub Releases, in signed builds only (`apps/desktop/src/updates.ts`).
       Tried against a local feed up to the install, which macOS refuses without a certificate.
-- [x] A release workflow: tag → tests → macOS and Windows installers → draft GitHub Release. Not run on GitHub yet.
+- [x] A release workflow: tag → tests → macOS and Windows installers → draft GitHub Release. In its first run, `v0.1.0`,
+      the Windows job failed at "Add to the draft release".
 
 **Done when:** a tagged release produces signed installers, and an installed copy updates itself to the next tag.
 
