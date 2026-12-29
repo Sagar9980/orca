@@ -5,6 +5,8 @@ user would notice; `pnpm release` moves them under the new version, and they bec
 
 ## Unreleased
 
+- Settings open as a compact popup over what you were doing, with a light, dark or system theme choice.
+
 ## 0.1.1 - 2026-12-28
 
 - A Windows installer, which 0.1.0 was missing.

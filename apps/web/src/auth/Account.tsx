@@ -1,7 +1,21 @@
 import { useCallback, useEffect, useState, type SyntheticEvent, type ReactNode } from "react";
-import { OrcaMark } from "../components/icons";
+import {
+  ChevronIcon,
+  DeviceIcon,
+  InfoIcon,
+  KeyIcon,
+  LinkIcon,
+  LockIcon,
+  MailIcon,
+  ModelIcon,
+  SignOutIcon,
+  ThemeIcon,
+  TrashIcon,
+  UserIcon,
+} from "../components/icons";
 import { Badge } from "../components/ui/badge";
 import { Button, buttonVariants } from "../components/ui/button";
+import { Input } from "../components/ui/input";
 import {
   bridgeError,
   type ClaudeLoginStatus,
@@ -10,135 +24,115 @@ import {
   type VersionInfo,
   type ListedModel,
 } from "../lib/desktop";
+import type { Theme, useTheme } from "../lib/hooks";
 import { cn } from "../lib/utils";
 import { clearQuery, Link, navigate, useLocation } from "../router";
+import { SettingRow, SettingsDialog, settingsNavRow } from "../shell/SettingsDialog";
 import { appUrl, authClient, describeError, type SocialProvider } from "./client";
-import { Field, Notice, PasswordField, ProviderIcon, Submit, useAuthConfig } from "./ui";
+import { Notice, PasswordField, ProviderIcon, Submit, useAuthConfig } from "./ui";
 
 type SessionData = NonNullable<ReturnType<typeof authClient.useSession>["data"]>;
 type Note = { tone: "error" | "info" | "success"; text: ReactNode } | null;
+type ThemeChoice = ReturnType<typeof useTheme>;
 
-type APIKeySection = {
-  title: string;
-  description: string;
-  apiKeyLink: string;
+interface KeyProvider {
   provider: string;
+  name: string;
+  /** Whose account the key bills. */
+  account: string;
+  apiKeyLink: string;
   placeholder: string;
-};
-// api keys sections for desktop app
-const APIKeySections: APIKeySection[] = [
+}
+// API keys the desktop app can keep.
+const KEY_PROVIDERS: KeyProvider[] = [
   {
-    title: "Anthropic API key",
-    description:
-      "Agents call Claude with your own key, billed to your Anthropic account. It's encrypted with this computer's keychain and never sent to Orca's servers.",
-    apiKeyLink: "https://console.anthropic.com/settings/keys",
     provider: "anthropic",
+    name: "Anthropic",
+    account: "Anthropic",
+    apiKeyLink: "https://console.anthropic.com/settings/keys",
     placeholder: "sk-ant-…",
   },
   {
-    title: "Grok API key",
-    description:
-      "Agents call Grok with your own key, billed to your xAI account. It's encrypted with this computer's keychain and never sent to Orca's servers.",
-    apiKeyLink: "https://grok.com/dashboard/api-keys",
     provider: "grok",
+    name: "Grok",
+    account: "xAI",
+    apiKeyLink: "https://grok.com/dashboard/api-keys",
     placeholder: "xai-…",
   },
   {
-    title: "OpenAI API key",
-    description:
-      "Agents call GPT models with your own key, billed to your OpenAI account. It's encrypted with this computer's keychain and never sent to Orca's servers.",
-    apiKeyLink: "https://platform.openai.com/api-keys",
     provider: "openai",
+    name: "OpenAI",
+    account: "OpenAI",
+    apiKeyLink: "https://platform.openai.com/api-keys",
     placeholder: "sk-…",
   },
 ];
 
-/** A form inside an account section. */
-const form = "flex max-w-[440px] flex-col gap-3.5";
-const list =
-  "rounded-xl border bg-card [&>li]:flex [&>li]:items-center [&>li]:justify-between [&>li]:gap-3 [&>li]:px-3.5 [&>li]:py-3 [&>li]:text-sm [&>li+li]:border-t";
-const item = "inline-flex min-w-0 items-center gap-2.5 [&_svg]:size-[17px] [&_svg]:shrink-0";
+/** Inputs and submit buttons at the dialog's size; other buttons use `size="sm"`. */
+const field = "h-8 rounded-md px-2.5 text-[13px]";
+const submitSize = "h-8 gap-[7px] rounded-md px-3 text-[12.5px]";
+/** An input and its button on one line. */
+const inline = "flex max-w-full items-center gap-2 [&_input]:w-[220px] [&_input]:min-w-0 [&_input]:shrink";
+const intro = "border-b py-3 text-[12.5px] leading-[1.5] text-muted-foreground";
 const check =
-  "flex cursor-pointer items-start gap-[9px] text-[13.5px] text-muted-foreground [&_input]:mt-[3px] [&_input]:accent-primary";
-const tag = "ml-2 px-[7px] py-[3px] align-[2px]";
+  "flex cursor-pointer items-start gap-[9px] text-[13px] text-muted-foreground [&_input]:mt-[3px] [&_input]:accent-primary";
 
 const PROVIDER_LABEL: Record<string, string> = { credential: "Email and password", github: "GitHub", google: "Google" };
 
-/** The desktop app's settings: what agents run on. There is no account to manage, everything is on this computer. */
-export function Settings({ bridge }: { bridge: DesktopBridge }) {
+/** What the last action did, above the rows it belongs to. */
+function NoteLine({ note }: { note: Note }) {
   return (
-    <div className="mx-auto max-w-[980px]">
-      <PageHeader />
-      <main className="flex flex-col gap-[18px] py-7">
-        <div>
-          <span className="eyebrow">Settings</span>
-          <h1 className="mt-1.5 mb-1 font-display text-[clamp(28px,3vw,38px)] leading-[1.05] font-[750] tracking-[-0.03em]">
-            What agents run on
-          </h1>
-          <p className="text-muted-foreground">
-            Your projects, runs and keys are kept on this computer. Orca needs no account.
-          </p>
-        </div>
-        <ClaudeCodeSection bridge={bridge} />
-        {APIKeySections.map((section) => (
-          <ApiKeySection key={section.provider} bridge={bridge} {...section} />
-        ))}
-        <Version bridge={bridge} />
-      </main>
-    </div>
-  );
-}
-
-function Version({ bridge }: { bridge: DesktopBridge }) {
-  const [info, setInfo] = useState<VersionInfo | null>(null);
-  useEffect(() => {
-    bridge.version().then(setInfo, () => {});
-  }, [bridge]);
-  if (!info) return null;
-  return (
-    <p className="text-[13px] text-muted-foreground">
-      Orca {info.version}.{" "}
-      {info.ready ? (
-        `Version ${info.ready} is ready and installs when you quit.`
-      ) : info.updatesItself ? (
-        "It updates itself."
-      ) : (
-        <a href="https://github.com/Sagar9980/orca/releases" target="_blank" rel="noreferrer" className="underline">
-          See new versions
-        </a>
-      )}
-    </p>
-  );
-}
-
-function PageHeader({ children }: { children?: ReactNode }) {
-  return (
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
-      <Link
-        to="/"
-        className="flex items-center gap-2.5 font-display text-xl leading-none font-bold tracking-[-0.02em] text-foreground no-underline [&_svg]:size-[26px] [&_svg]:text-primary"
-      >
-        <OrcaMark />
-        Orca
-      </Link>
-      <div className="flex flex-wrap gap-2">
-        <Link to="/" className={buttonVariants({ variant: "outline" })}>
-          Back to console
-        </Link>
-        {children}
+    note && (
+      <div className="py-2">
+        <Notice tone={note.tone}>{note.text}</Notice>
       </div>
-    </header>
+    )
   );
 }
 
-export function Account({ session }: { session: SessionData }) {
+/** The desktop app's settings: what agents run on. There is no account to manage, everything is on this computer. */
+export function DesktopSettings({
+  bridge,
+  theme,
+  onClose,
+}: {
+  bridge: DesktopBridge;
+  theme: ThemeChoice;
+  onClose: () => void;
+}) {
+  return (
+    <SettingsDialog
+      onClose={onClose}
+      tabs={[
+        { id: "claude", label: "Claude Code", icon: <ModelIcon />, content: <ClaudeCodeSection bridge={bridge} /> },
+        { id: "keys", label: "Models & keys", icon: <KeyIcon />, content: <KeysSection bridge={bridge} /> },
+        { id: "appearance", label: "Appearance", icon: <ThemeIcon />, content: <AppearanceSection theme={theme} /> },
+        { id: "about", label: "About", icon: <InfoIcon />, content: <AboutSection bridge={bridge} /> },
+      ]}
+    />
+  );
+}
+
+export function AccountSettings({
+  session,
+  theme,
+  onClose,
+}: {
+  session: SessionData;
+  theme: ThemeChoice;
+  onClose: () => void;
+}) {
   const { query } = useLocation();
-  const [banner] = useState<Note>(() =>
+  // Links from emails and sign-in providers come back here. Open the tab they are about.
+  const [arrival] = useState<{ tab?: string; note: Note }>(() =>
     query.get("email") === "changed"
-      ? { tone: "success", text: "Your email address is updated." }
+      ? { tab: "email", note: { tone: "success", text: "Your email address is updated." } }
       : query.get("error")
-        ? { tone: "error", text: describeError({ code: query.get("error")!.toUpperCase() }) }
-        : null,
+        ? {
+            tab: "methods",
+            note: { tone: "error", text: describeError({ code: query.get("error")!.toUpperCase() }) },
+          }
+        : { note: null },
   );
   useEffect(() => clearQuery("email", "error"), []);
 
@@ -156,58 +150,105 @@ export function Account({ session }: { session: SessionData }) {
   };
 
   return (
-    <div className="mx-auto max-w-[980px]">
-      <PageHeader>
-        <Button variant="outline" onClick={signOut}>
+    <SettingsDialog
+      onClose={onClose}
+      initial={arrival.tab}
+      banner={arrival.note && <Notice tone={arrival.note.tone}>{arrival.note.text}</Notice>}
+      footer={
+        <button type="button" className={settingsNavRow} onClick={signOut}>
+          <SignOutIcon />
           Sign out
-        </Button>
-      </PageHeader>
-
-      <main className="flex flex-col gap-[18px] py-7">
-        <div>
-          <span className="eyebrow">Account</span>
-          <h1 className="mt-1.5 mb-1 font-display text-[clamp(28px,3vw,38px)] leading-[1.05] font-[750] tracking-[-0.03em] wrap-anywhere">
-            {session.user.name || session.user.email}
-          </h1>
-          <p className="wrap-anywhere text-muted-foreground">{session.user.email}</p>
-        </div>
-        {banner && <Notice tone={banner.tone}>{banner.text}</Notice>}
-
-        <ProfileSection session={session} />
-        <EmailSection session={session} />
-        <PasswordSection hasPassword={hasPassword} email={session.user.email} />
-        <MethodsSection accounts={accounts} reload={loadAccounts} />
-        <SessionsSection currentId={session.session.id} />
-        <DeleteSection />
-      </main>
-    </div>
+        </button>
+      }
+      tabs={[
+        { id: "profile", label: "Profile", icon: <UserIcon />, content: <ProfileSection session={session} /> },
+        { id: "email", label: "Email", icon: <MailIcon />, content: <EmailSection session={session} /> },
+        {
+          id: "password",
+          label: "Password",
+          icon: <LockIcon />,
+          content: <PasswordSection hasPassword={hasPassword} email={session.user.email} />,
+        },
+        {
+          id: "methods",
+          label: "Sign-in methods",
+          icon: <LinkIcon />,
+          content: <MethodsSection accounts={accounts} reload={loadAccounts} />,
+        },
+        {
+          id: "devices",
+          label: "Devices",
+          icon: <DeviceIcon />,
+          content: <SessionsSection currentId={session.session.id} />,
+        },
+        { id: "appearance", label: "Appearance", icon: <ThemeIcon />, content: <AppearanceSection theme={theme} /> },
+        { id: "delete", label: "Delete account", icon: <TrashIcon />, content: <DeleteSection /> },
+      ]}
+    />
   );
 }
 
-function Section({
-  title,
-  description,
-  children,
-  danger,
-}: {
-  title: string;
-  description: ReactNode;
-  children: ReactNode;
-  danger?: boolean;
-}) {
+const THEMES: { value: Theme | null; label: string }[] = [
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+  { value: null, label: "System" },
+];
+
+function AppearanceSection({ theme }: { theme: ThemeChoice }) {
   return (
-    <section
-      className={cn(
-        "grid grid-cols-1 gap-x-10 gap-y-5 rounded-2xl border bg-panel p-[18px] min-[861px]:grid-cols-[minmax(0,280px)_minmax(0,1fr)] min-[861px]:p-6",
-        danger && "border-[color-mix(in_oklab,var(--color-destructive)_35%,var(--color-border))]",
-      )}
-    >
-      <div>
-        <h2 className="mb-1.5 font-display text-[17px] leading-[1.2] font-bold">{title}</h2>
-        <p className="text-[13.5px] leading-[1.55] wrap-anywhere text-muted-foreground">{description}</p>
+    <SettingRow label="Theme" description="System follows this computer's light or dark mode.">
+      <div role="group" aria-label="Theme" className="flex h-8 rounded-md border bg-background p-0.5">
+        {THEMES.map(({ value, label }) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={theme.theme === value}
+            className="rounded-[6px] px-3 text-[12.5px] text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:font-semibold aria-pressed:text-foreground aria-pressed:shadow-[0_0_0_1px_var(--color-border-strong)]"
+            onClick={() => theme.pick(value)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
-      <div className="min-w-0">{children}</div>
-    </section>
+    </SettingRow>
+  );
+}
+
+function AboutSection({ bridge }: { bridge: DesktopBridge }) {
+  const [info, setInfo] = useState<VersionInfo | null>(null);
+  useEffect(() => {
+    bridge.version().then(setInfo, () => {});
+  }, [bridge]);
+  return (
+    <>
+      {info && (
+        <SettingRow
+          label={`Orca ${info.version}`}
+          description={
+            info.ready
+              ? `Version ${info.ready} is ready and installs when you quit.`
+              : info.updatesItself
+                ? "It updates itself."
+                : "This build doesn't update itself."
+          }
+        >
+          {!info.ready && !info.updatesItself && (
+            <a
+              href="https://github.com/Sagar9980/orca/releases"
+              target="_blank"
+              rel="noreferrer"
+              className={buttonVariants({ variant: "secondary", size: "sm" })}
+            >
+              See new versions
+            </a>
+          )}
+        </SettingRow>
+      )}
+      <SettingRow
+        label="Your data"
+        description="Your projects, runs and keys are kept on this computer. Orca needs no account."
+      />
+    </>
   );
 }
 
@@ -226,22 +267,24 @@ function ProfileSection({ session }: { session: SessionData }) {
   };
 
   return (
-    <Section title="Profile" description="The name Orca uses when it talks to you.">
-      <form className={form} onSubmit={submit}>
-        {note && <Notice tone={note.tone}>{note.text}</Notice>}
-        <Field
-          label="Name"
-          id="acct-name"
-          autoComplete="name"
-          required
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <Submit className="self-start" busy={busy} disabled={!name.trim() || name.trim() === session.user.name}>
-          Save name
-        </Submit>
-      </form>
-    </Section>
+    <form onSubmit={submit}>
+      <NoteLine note={note} />
+      <SettingRow label="Name" htmlFor="acct-name" description="The name Orca uses when it talks to you.">
+        <div className={inline}>
+          <Input
+            className={field}
+            id="acct-name"
+            autoComplete="name"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <Submit className={submitSize} busy={busy} disabled={!name.trim() || name.trim() === session.user.name}>
+            Save
+          </Submit>
+        </div>
+      </SettingRow>
+    </form>
   );
 }
 
@@ -270,27 +313,24 @@ function ClaudeCodeSection({ bridge }: { bridge: DesktopBridge }) {
     : null;
 
   return (
-    <Section
-      title="Claude Code"
-      description="Runs use the Claude Code login on this computer first, so agents work on your own Claude plan. Your API key below is only used when Claude Code isn't signed in."
-    >
-      <div className={form}>
-        {login === null ? (
-          <p className="text-muted-foreground">Checking Claude Code…</p>
-        ) : login.signedIn ? (
-          <ul className={list}>
-            <li>
-              <span className={item}>
-                <span className="min-w-0 truncate">
-                  Signed in{login.email ? ` as ${login.email}` : ""}
-                  <Badge tone="tone-success" className={tag}>
-                    {plan ?? "Signed in"}
-                  </Badge>
-                </span>
-              </span>
-            </li>
-          </ul>
-        ) : (
+    <>
+      <SettingRow
+        label="Claude Code login"
+        description={
+          login === null
+            ? "Checking Claude Code…"
+            : login.signedIn
+              ? `Signed in${login.email ? ` as ${login.email}` : ""}`
+              : "Not signed in"
+        }
+      >
+        {login?.signedIn && <Badge tone="tone-success">{plan ?? "Signed in"}</Badge>}
+        <Button variant="secondary" size="sm" onClick={check} disabled={checking}>
+          {checking ? "Checking…" : "Check again"}
+        </Button>
+      </SettingRow>
+      {login && !login.signedIn && (
+        <div className="border-b py-3">
           <Notice tone="info">
             {login.installed ? (
               <>
@@ -312,31 +352,40 @@ function ClaudeCodeSection({ bridge }: { bridge: DesktopBridge }) {
               </>
             )}
           </Notice>
-        )}
-        <Button variant="secondary" size="lg" className="self-start" onClick={check} disabled={checking}>
-          {checking ? "Checking…" : "Check again"}
-        </Button>
-      </div>
-    </Section>
+        </div>
+      )}
+      <p className="py-3 text-[12.5px] leading-[1.5] text-muted-foreground">
+        Runs use this login first, so agents work on your own Claude plan. An API key is only used when Claude Code
+        isn't signed in.
+      </p>
+    </>
+  );
+}
+
+function KeysSection({ bridge }: { bridge: DesktopBridge }) {
+  return (
+    <>
+      <p className={intro}>
+        Agents call models with your own keys. They're encrypted with this computer's keychain and never sent to Orca's
+        servers.
+      </p>
+      {KEY_PROVIDERS.map((p) => (
+        <ApiKeyRow key={p.provider} bridge={bridge} {...p} />
+      ))}
+    </>
   );
 }
 
 /** A provider key kept by the desktop app. The page sends a new key but never reads one back. */
-function ApiKeySection({
+function ApiKeyRow({
   bridge,
-  title,
-  description,
-  apiKeyLink,
   provider,
+  name,
+  account,
+  apiKeyLink,
   placeholder,
-}: {
-  bridge: DesktopBridge;
-  title: string;
-  description: string;
-  apiKeyLink: string;
-  provider: string;
-  placeholder: string;
-}) {
+}: KeyProvider & { bridge: DesktopBridge }) {
+  const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<KeyStatus | null>(null);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -349,8 +398,11 @@ function ApiKeySection({
     bridge.keyStatus(provider).then(setStatus, () => setStatus({ source: null, last4: null }));
   }, [bridge, provider]);
 
-  // The list is whatever this key can call right now, so a replaced key loads a new list.
+  // The list is whatever this key can call right now, so a replaced key loads a new list. It costs a request, so it
+  // waits until the row is opened.
+  const wanted = open || models !== null;
   useEffect(() => {
+    if (!wanted) return;
     if (!status?.source) {
       setModels(null);
       setSelected(null);
@@ -359,6 +411,7 @@ function ApiKeySection({
     }
     let live = true;
     setModels(null);
+    setModelsNote(null);
     bridge
       .models(provider)
       .then((list) => {
@@ -374,7 +427,7 @@ function ApiKeySection({
     return () => {
       live = false;
     };
-  }, [bridge, provider, status?.source, status?.last4]);
+  }, [bridge, provider, status?.source, status?.last4, wanted]);
 
   const pick = async (id: string) => {
     const previous = selected;
@@ -417,78 +470,85 @@ function ApiKeySection({
     }
   };
 
+  const keyId = `acct-api-key-${provider}`;
   return (
-    <Section
-      title={title}
-      description={
-        <>
-          {description}{" "}
-          <a href={apiKeyLink} target="_blank" rel="noreferrer" className="text-primary">
-            Get a key
-          </a>
-        </>
-      }
-    >
-      <form className={form} onSubmit={submit}>
-        {note && <Notice tone={note.tone}>{note.text}</Notice>}
+    <div className="border-b last:border-b-0">
+      <button
+        type="button"
+        className="flex min-h-12 w-full items-center gap-2.5 py-2 text-left"
+        aria-expanded={open}
+        aria-controls={`${keyId}-panel`}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className={cn("text-faint transition-transform [&_svg]:size-3", open && "rotate-90")}>
+          <ChevronIcon />
+        </span>
+        <span className="flex-1 font-semibold">{name}</span>
         {status === null ? (
-          <p className="text-muted-foreground">Loading…</p>
+          <span className="text-[12.5px] text-muted-foreground">Loading…</span>
         ) : status.source ? (
-          <ul className={list}>
-            <li>
-              <span className={item}>
-                <span>
-                  Key ending in <span className="font-mono">…{status.last4}</span>
-                  {status.source === "saved" ? (
-                    <Badge tone="tone-success" className={tag}>
-                      Saved
-                    </Badge>
-                  ) : (
-                    <Badge tone="tone-muted" className={tag}>
-                      From .env
-                    </Badge>
-                  )}
-                </span>
-              </span>
-              {status.source === "saved" && (
-                <Button variant="link" onClick={remove} disabled={busy}>
-                  Remove
-                </Button>
-              )}
-            </li>
-          </ul>
+          <>
+            <span className="font-mono text-xs text-muted-foreground">
+              <span className="sr-only">Key ending in </span>…{status.last4}
+            </span>
+            {status.source === "saved" ? (
+              <Badge tone="tone-success">Saved</Badge>
+            ) : (
+              <Badge tone="tone-muted">From .env</Badge>
+            )}
+          </>
         ) : (
-          <Notice tone="info">Add a key to start runs on this computer.</Notice>
+          <span className="text-[12.5px] text-primary">Add key</span>
         )}
-        <PasswordField
-          label={status?.source === "saved" ? "Replace key" : "API key"}
-          id={`acct-api-key-${provider.toLowerCase()}`}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={placeholder}
-          required
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-        />
-        <Submit className="self-start" busy={busy} disabled={!key.trim()}>
-          Check and save
-        </Submit>
+      </button>
+      <div id={`${keyId}-panel`} hidden={!open} className="flex flex-col gap-3 pb-4 pl-[22px]">
+        {note && <Notice tone={note.tone}>{note.text}</Notice>}
+        <form className="flex flex-col gap-1.5" onSubmit={submit}>
+          <div className="flex items-end gap-2">
+            <div className="min-w-0 flex-1 [&_input]:w-full">
+              <PasswordField
+                label={status?.source === "saved" ? "Replace key" : "API key"}
+                id={keyId}
+                className={field}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={placeholder}
+                required
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+              />
+            </div>
+            <Submit className={submitSize} busy={busy} disabled={!key.trim()}>
+              Check and save
+            </Submit>
+          </div>
+          <div className="flex items-center justify-between gap-3 text-[12.5px] text-muted-foreground">
+            <span>
+              Billed to your {account} account.{" "}
+              <a href={apiKeyLink} target="_blank" rel="noreferrer" className="text-primary">
+                Get a key
+              </a>
+            </span>
+            {status?.source === "saved" && (
+              <Button variant="link" onClick={remove} disabled={busy}>
+                Remove key
+              </Button>
+            )}
+          </div>
+        </form>
         {status?.source && (
-          <fieldset className="flex flex-col gap-1.5">
-            <legend className="text-[13px] font-semibold">Model</legend>
-            <p className="text-[12.5px] leading-[1.5] text-muted-foreground">
-              Chat models this key can call. The one you pick is saved on this computer.
-            </p>
+          <fieldset className="min-w-0">
+            <legend className="mb-1.5 text-[13px] font-semibold">Model</legend>
             {modelsNote && <Notice tone="error">{modelsNote}</Notice>}
             {models === null ? (
-              <p className="text-muted-foreground">Loading models…</p>
+              <p className="text-[12.5px] text-muted-foreground">Loading models…</p>
             ) : models.length === 0 ? (
-              <Notice tone="info">This key didn't return any chat models.</Notice>
+              !modelsNote && <Notice tone="info">This key didn't return any chat models.</Notice>
             ) : (
-              <ul className={cn(list, "max-h-64 overflow-auto")}>
+              <ul className="max-h-44 overflow-auto rounded-md border bg-card p-1">
                 {models.map((model) => (
                   <li key={model.id}>
-                    <label className={cn(item, "w-full cursor-pointer")}>
+                    <label className="flex cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1 hover:bg-panel">
                       <input
                         type="radio"
                         name={`acct-model-${provider}`}
@@ -496,12 +556,10 @@ function ApiKeySection({
                         checked={selected === model.id}
                         onChange={() => void pick(model.id)}
                       />
-                      <span className="min-w-0">
-                        <span className="block truncate font-mono text-xs">{model.id}</span>
-                        {model.name !== model.id && (
-                          <span className="block truncate text-xs text-muted-foreground">{model.name}</span>
-                        )}
-                      </span>
+                      <span className="min-w-0 truncate font-mono text-xs">{model.id}</span>
+                      {model.name !== model.id && (
+                        <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">{model.name}</span>
+                      )}
                     </label>
                   </li>
                 ))}
@@ -509,8 +567,8 @@ function ApiKeySection({
             )}
           </fieldset>
         )}
-      </form>
-    </Section>
+      </div>
+    </div>
   );
 }
 
@@ -540,43 +598,36 @@ function EmailSection({ session }: { session: SessionData }) {
   };
 
   return (
-    <Section
-      title="Email"
-      description={
-        <>
-          You sign in with <strong>{session.user.email}</strong>
-          {session.user.emailVerified ? (
-            <Badge tone="tone-success" className={tag}>
-              Verified
-            </Badge>
-          ) : (
-            <Badge tone="tone-muted" className={tag}>
-              Not verified
-            </Badge>
-          )}
-        </>
-      }
-    >
-      <form className={form} onSubmit={submit}>
-        {note && <Notice tone={note.tone}>{note.text}</Notice>}
-        <Field
-          label="New email"
-          id="acct-email"
-          type="email"
-          autoComplete="email"
-          required
-          value={newEmail}
-          onChange={(e) => setNewEmail(e.target.value)}
-        />
-        <Submit
-          className="self-start"
-          busy={busy}
-          disabled={!newEmail.trim() || newEmail.trim().toLowerCase() === session.user.email.toLowerCase()}
-        >
-          Change email
-        </Submit>
-      </form>
-    </Section>
+    <form onSubmit={submit}>
+      <NoteLine note={note} />
+      <SettingRow label="Current email" description={session.user.email}>
+        {session.user.emailVerified ? (
+          <Badge tone="tone-success">Verified</Badge>
+        ) : (
+          <Badge tone="tone-muted">Not verified</Badge>
+        )}
+      </SettingRow>
+      <SettingRow label="New email" htmlFor="acct-email" description="You approve the change from your current email.">
+        <div className={inline}>
+          <Input
+            className={field}
+            id="acct-email"
+            type="email"
+            autoComplete="email"
+            required
+            value={newEmail}
+            onChange={(e) => setNewEmail(e.target.value)}
+          />
+          <Submit
+            className={submitSize}
+            busy={busy}
+            disabled={!newEmail.trim() || newEmail.trim().toLowerCase() === session.user.email.toLowerCase()}
+          >
+            Change
+          </Submit>
+        </div>
+      </SettingRow>
+    </form>
   );
 }
 
@@ -590,17 +641,17 @@ function PasswordSection({ hasPassword, email }: { hasPassword: boolean; email: 
 
   if (!hasPassword) {
     return (
-      <Section title="Password" description="You sign in with a connected account, so you don't have a password yet.">
-        <div className={form}>
-          <p className="text-muted-foreground">To add one, we'll email you a link to set it.</p>
-          <Link
-            to={`/forgot-password?email=${encodeURIComponent(email)}`}
-            className={buttonVariants({ variant: "secondary", size: "lg", className: "self-start" })}
-          >
-            Set a password
-          </Link>
-        </div>
-      </Section>
+      <SettingRow
+        label="No password yet"
+        description="You sign in with a connected account. To add a password, we'll email you a link to set it."
+      >
+        <Link
+          to={`/forgot-password?email=${encodeURIComponent(email)}`}
+          className={buttonVariants({ variant: "secondary", size: "sm" })}
+        >
+          Set a password
+        </Link>
+      </SettingRow>
     );
   }
 
@@ -622,34 +673,37 @@ function PasswordSection({ hasPassword, email }: { hasPassword: boolean; email: 
   };
 
   return (
-    <Section title="Password" description={`At least ${min} characters. We email you whenever it changes.`}>
-      <form className={form} onSubmit={submit}>
-        {note && <Notice tone={note.tone}>{note.text}</Notice>}
-        <PasswordField
-          label="Current password"
-          id="acct-current"
-          autoComplete="current-password"
-          required
-          value={current}
-          onChange={(e) => setCurrent(e.target.value)}
-        />
-        <PasswordField
-          label="New password"
-          id="acct-new"
-          autoComplete="new-password"
-          required
-          value={next}
-          onChange={(e) => setNext(e.target.value)}
-        />
-        <label className={check}>
-          <input type="checkbox" checked={signOutOthers} onChange={(e) => setSignOutOthers(e.target.checked)} />
-          Sign out my other devices
-        </label>
-        <Submit className="self-start" busy={busy} disabled={!current || !next}>
-          Change password
-        </Submit>
-      </form>
-    </Section>
+    <form className="flex max-w-[340px] flex-col gap-3 py-3" onSubmit={submit}>
+      <p className="text-[12.5px] leading-[1.5] text-muted-foreground">
+        At least {min} characters. We email you whenever it changes.
+      </p>
+      {note && <Notice tone={note.tone}>{note.text}</Notice>}
+      <PasswordField
+        label="Current password"
+        id="acct-current"
+        className={field}
+        autoComplete="current-password"
+        required
+        value={current}
+        onChange={(e) => setCurrent(e.target.value)}
+      />
+      <PasswordField
+        label="New password"
+        id="acct-new"
+        className={field}
+        autoComplete="new-password"
+        required
+        value={next}
+        onChange={(e) => setNext(e.target.value)}
+      />
+      <label className={check}>
+        <input type="checkbox" checked={signOutOthers} onChange={(e) => setSignOutOthers(e.target.checked)} />
+        Sign out my other devices
+      </label>
+      <Submit className={cn(submitSize, "self-start")} busy={busy} disabled={!current || !next}>
+        Change password
+      </Submit>
+    </form>
   );
 }
 
@@ -692,41 +746,53 @@ function MethodsSection({
   };
 
   return (
-    <Section title="Sign-in methods" description="Ways you can sign in to this account.">
-      <div className={form}>
-        {note && <Notice tone={note.tone}>{note.text}</Notice>}
-        {accounts === null ? (
-          <p className="text-muted-foreground">Loading…</p>
-        ) : (
-          <ul className={list}>
-            {accounts.map((a) => (
-              <li key={a.id}>
-                <span className={item}>
+    <>
+      <NoteLine note={note} />
+      {accounts === null ? (
+        <p className="py-3 text-muted-foreground">Loading…</p>
+      ) : (
+        <>
+          {accounts.map((a) => (
+            <SettingRow
+              key={a.id}
+              label={
+                <>
                   {a.providerId !== "credential" && <ProviderIcon provider={a.providerId as SocialProvider} />}
                   {PROVIDER_LABEL[a.providerId] ?? a.providerId}
-                </span>
-                {accounts.length > 1 && (
-                  <Button variant="link" onClick={() => disconnect(a.id, a.providerId)} disabled={busy !== null}>
-                    Disconnect
-                  </Button>
-                )}
-              </li>
-            ))}
-            {available.map((p) => (
-              <li key={p}>
-                <span className={cn(item, "text-muted-foreground")}>
+                </>
+              }
+            >
+              {accounts.length > 1 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => disconnect(a.id, a.providerId)}
+                  disabled={busy !== null}
+                >
+                  Disconnect
+                </Button>
+              )}
+            </SettingRow>
+          ))}
+          {available.map((p) => (
+            <SettingRow
+              key={p}
+              label={
+                <>
                   <ProviderIcon provider={p} />
                   {PROVIDER_LABEL[p]}
-                </span>
-                <Button variant="secondary" size="sm" onClick={() => connect(p)} disabled={busy !== null}>
-                  Connect
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </Section>
+                </>
+              }
+              description="Not connected"
+            >
+              <Button variant="secondary" size="sm" onClick={() => connect(p)} disabled={busy !== null}>
+                Connect
+              </Button>
+            </SettingRow>
+          ))}
+        </>
+      )}
+    </>
   );
 }
 
@@ -801,50 +867,43 @@ function SessionsSection({ currentId }: { currentId: string }) {
   const others = sessions?.filter((s) => s.id !== currentId).length ?? 0;
 
   return (
-    <Section title="Devices" description="Where you're signed in right now.">
-      <div className={form}>
-        {note && <Notice tone={note.tone}>{note.text}</Notice>}
-        {sessions === null ? (
-          <p className="text-muted-foreground">Loading…</p>
-        ) : (
-          <ul className={list}>
-            {sessions.map((s) => (
-              <li key={s.id}>
-                <span className={cn(item, "flex-col items-start gap-[3px]")}>
-                  <span>
-                    {describeDevice(s.userAgent)}
-                    {s.id === currentId && (
-                      <Badge tone="tone-success" className={tag}>
-                        This device
-                      </Badge>
-                    )}
-                  </span>
-                  <span className="font-mono text-xs text-muted-foreground">
-                    Since{" "}
-                    {new Date(s.createdAt).toLocaleDateString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                      year: "numeric",
-                    })}
-                    {s.ipAddress ? ` · ${s.ipAddress}` : ""}
-                  </span>
-                </span>
-                {s.id !== currentId && (
-                  <Button variant="link" onClick={() => revoke(s.token)} disabled={busy}>
-                    Sign out
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        {others > 0 && (
-          <Button variant="secondary" size="lg" className="self-start" onClick={revokeOthers} disabled={busy}>
-            Sign out of {others} other {others === 1 ? "device" : "devices"}
-          </Button>
-        )}
-      </div>
-    </Section>
+    <>
+      <NoteLine note={note} />
+      {sessions === null ? (
+        <p className="py-3 text-muted-foreground">Loading…</p>
+      ) : (
+        sessions.map((s) => (
+          <SettingRow
+            key={s.id}
+            label={describeDevice(s.userAgent)}
+            description={
+              <>
+                Since{" "}
+                {new Date(s.createdAt).toLocaleDateString(undefined, {
+                  month: "short",
+                  day: "numeric",
+                  year: "numeric",
+                })}
+                {s.ipAddress ? ` · ${s.ipAddress}` : ""}
+              </>
+            }
+          >
+            {s.id === currentId ? (
+              <Badge tone="tone-success">This device</Badge>
+            ) : (
+              <Button variant="secondary" size="sm" onClick={() => revoke(s.token)} disabled={busy}>
+                Sign out
+              </Button>
+            )}
+          </SettingRow>
+        ))
+      )}
+      {others > 0 && (
+        <Button variant="secondary" size="sm" className="my-3" onClick={revokeOthers} disabled={busy}>
+          Sign out of {others} other {others === 1 ? "device" : "devices"}
+        </Button>
+      )}
+    </>
   );
 }
 
@@ -869,34 +928,34 @@ function DeleteSection() {
   };
 
   return (
-    <Section
-      title="Delete account"
-      description="Removes your account and everything in it. This can't be undone."
-      danger
-    >
-      <div className={form}>
-        {note && <Notice tone={note.tone}>{note.text}</Notice>}
-        {confirming ? (
-          <form className={form} onSubmit={submit}>
-            <label className={check}>
-              <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />I
-              understand my runs and settings will be deleted for good
-            </label>
-            <div className="flex flex-wrap gap-2.5">
-              <Submit busy={busy} disabled={!understood} variant="destructive">
-                Email me a deletion link
-              </Submit>
-              <Button variant="secondary" size="lg" onClick={() => setConfirming(false)}>
-                Cancel
-              </Button>
-            </div>
-          </form>
-        ) : (
-          <Button variant="destructive-outline" size="lg" className="self-start" onClick={() => setConfirming(true)}>
+    <>
+      <NoteLine note={note} />
+      <SettingRow
+        label="Delete account"
+        description="Removes your account and everything in it. This can't be undone."
+      >
+        {!confirming && (
+          <Button variant="destructive-outline" size="sm" onClick={() => setConfirming(true)}>
             Delete my account…
           </Button>
         )}
-      </div>
-    </Section>
+      </SettingRow>
+      {confirming && (
+        <form className="flex flex-col gap-3 py-3" onSubmit={submit}>
+          <label className={check}>
+            <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />I understand
+            my runs and settings will be deleted for good
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Submit className={submitSize} busy={busy} disabled={!understood} variant="destructive">
+              Email me a deletion link
+            </Submit>
+            <Button variant="secondary" size="sm" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </>
   );
 }

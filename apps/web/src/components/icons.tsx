@@ -83,3 +83,15 @@ export function ModelIcon() {
 }
 export const BackIcon = () => <Stroke d="M10 3.5 5.5 8l4.5 4.5" width={1.9} />;
 export const CoinIcon = () => <Stroke d="M8 2v12M10.8 4.8C10.4 3.9 9.4 3.4 8 3.4S5.2 4.1 5.2 5.4c0 2.9 5.6 1.7 5.6 4.6 0 1.3-1.2 2-2.8 2s-2.6-.6-3-1.6" width={1.5} />;
+
+// Settings icons.
+export const CloseIcon = () => <Stroke d="m4 4 8 8M12 4l-8 8" />;
+export const KeyIcon = () => <Stroke d="M5.5 13.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM7.7 8.3 13.5 2.5M11 5l2 2" width={1.5} />;
+export const InfoIcon = () => <Stroke d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 7.5V11M8 5v.1" width={1.5} />;
+export const UserIcon = () => <Stroke d="M8 8a2.8 2.8 0 1 0 0-5.6A2.8 2.8 0 0 0 8 8zM2.8 13.8c.6-2.4 2.6-3.6 5.2-3.6s4.6 1.2 5.2 3.6" width={1.5} />;
+export const MailIcon = () => <Stroke d="M2 3.5h12v9H2zM2.3 4 8 8.8 13.7 4" width={1.5} />;
+export const LockIcon = () => <Stroke d="M3.5 7h9v6.5h-9zM5.3 7V5a2.7 2.7 0 0 1 5.4 0v2" width={1.5} />;
+export const LinkIcon = () => <Stroke d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2A2.6 2.6 0 0 0 9 3.3l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9A2.6 2.6 0 0 0 7 12.7l.8-.8" width={1.5} />;
+export const DeviceIcon = () => <Stroke d="M3 3h10v7.5H3zM1.5 13h13" width={1.5} />;
+export const TrashIcon = () => <Stroke d="M2.5 4.2h11M6 4.2V2.5h4v1.7M4 4.2l.6 9.3h6.8l.6-9.3" width={1.5} />;
+export const SignOutIcon = () => <Stroke d="M6.5 2.5h-4v11h4M6.5 8h7M10.8 5.2 13.5 8l-2.7 2.8" width={1.5} />;
