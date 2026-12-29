@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { HUMAN, teamOf, type Message, type MessageKind, type RunState } from "@orca/shared";
+import { HUMAN, ORCHESTRATOR, teamOf, type Message, type MessageKind, type RunState } from "@orca/shared";
 import { edgeKey, participantName } from "../lib/labels";
 import { usePrefersReducedMotion } from "../lib/hooks";
 import { KIND_TONE } from "../lib/tones";
 import { cn } from "../lib/utils";
 import { SubAgentCard, type CardCommon } from "./SubAgentCard";
+import type { FeedItem } from "../run/feed";
 import { HumanCard } from "./HumanCard";
+import { OrcaHub } from "./OrcaHub";
+import { WorkerFeed } from "./WorkerFeed";
 
 interface Props {
   state: RunState;
   agentId: string;
   /** This team's messages, oldest first. */
   messages: Message[];
+  /** What this agent did so far, shown when it has a single worker. */
+  feed: FeedItem[];
   focusId: string | null;
   onToggleFocus: (id: string) => void;
   paused: boolean;
@@ -30,20 +35,44 @@ const PACKET_PARTS = [
   { cls: "core", r: 4.4, lag: 0 },
 ];
 
+/** Where cards sit around Orca, as [column, row] on a 3x3 grid: clockwise from the top, by number of cards. */
+const [T, TR, R, BR, B, BL, L, TL] = [[2, 1], [3, 1], [3, 2], [3, 3], [2, 3], [1, 3], [1, 2], [1, 1]];
+const SLOTS: Record<number, number[][]> = {
+  2: [L, R],
+  3: [T, BR, BL],
+  4: [T, R, B, L],
+  5: [T, R, BR, BL, L],
+  6: [TL, TR, R, BR, BL, L],
+  7: [T, TR, R, BR, BL, L, TL],
+  8: [T, TR, R, BR, B, BL, L, TL],
+};
+
 interface Box {
   cx: number;
   cy: number;
   w: number;
   h: number;
+  /** Orca's circle, which wires leave at its radius. */
+  round: boolean;
 }
 
 function boxOf(el: HTMLElement, board: DOMRect): Box {
   const r = el.getBoundingClientRect();
-  return { cx: r.left - board.left + r.width / 2, cy: r.top - board.top + r.height / 2, w: r.width, h: r.height };
+  return {
+    cx: r.left - board.left + r.width / 2,
+    cy: r.top - board.top + r.height / 2,
+    w: r.width,
+    h: r.height,
+    round: el.dataset.round !== undefined,
+  };
 }
 
 /** Where the line from the box's center in direction (dx, dy) leaves the box, with a small gap. */
 function exitPoint(b: Box, dx: number, dy: number): [number, number] {
+  if (b.round) {
+    const s = (b.w / 2 + 7) / (Math.hypot(dx, dy) || 1);
+    return [b.cx + dx * s, b.cy + dy * s];
+  }
   const s = Math.min((b.w / 2 + 5) / Math.max(Math.abs(dx), 1e-6), (b.h / 2 + 5) / Math.max(Math.abs(dy), 1e-6));
   return [b.cx + dx * s, b.cy + dy * s];
 }
@@ -85,24 +114,26 @@ function useRefMap<T extends Element>() {
   return [els, refFor] as const;
 }
 
-export function Board({ state, agentId, messages, focusId, onToggleFocus, paused, onRespond }: Props) {
+export function Board({ state, agentId, messages, feed, focusId, onToggleFocus, paused, onRespond }: Props) {
   const reduce = usePrefersReducedMotion();
   const subs = teamOf(state, agentId);
   const requests = Object.values(state.humanRequests).filter((r) => r.agentId === agentId);
   const hasHuman = requests.length > 0 || messages.some((m) => m.from === HUMAN || m.to === HUMAN);
 
   // Place "You" right after the first sub-agent that asked, so its wire stays short.
-  const ids = subs.map((s) => s.id);
+  const team = subs.map((s) => s.id);
   if (hasHuman) {
-    const at = requests[0] ? ids.indexOf(requests[0].from) : -1;
-    ids.splice(at >= 0 ? at + 1 : ids.length, 0, HUMAN);
+    const at = requests[0] ? team.indexOf(requests[0].from) : -1;
+    team.splice(at >= 0 ? at + 1 : team.length, 0, HUMAN);
   }
+  const ids = [ORCHESTRATOR, ...team];
   const idsKey = ids.join(",");
   const present = useMemo(() => new Set(idsKey.split(",")), [idsKey]);
 
-  // Wires appear as soon as two participants have exchanged a message.
+  // Every sub-agent is wired to Orca from the start; other wires appear once two of them have exchanged a message.
   const edges = useMemo(() => {
     const keys = new Set<string>();
+    for (const id of present) if (id !== ORCHESTRATOR && id !== HUMAN) keys.add(edgeKey(ORCHESTRATOR, id));
     for (const m of messages) if (present.has(m.from) && present.has(m.to)) keys.add(edgeKey(m.from, m.to));
     return [...keys];
   }, [messages, present]);
@@ -126,6 +157,13 @@ export function Board({ state, agentId, messages, focusId, onToggleFocus, paused
       if (A && C) next[key] = wirePath(boxOf(A, b), boxOf(C, b));
     }
     setGeo((prev) => (sameRecord(prev, next) ? prev : next));
+    // The sonar behind the cards spreads from Orca, wherever the layout put it (see .board in index.css).
+    const hub = cardEls.current.get(ORCHESTRATOR);
+    if (hub) {
+      const { cx, cy } = boxOf(hub, b);
+      board.style.setProperty("--hub-x", `${cx}px`);
+      board.style.setProperty("--hub-y", `${cy}px`);
+    }
   }, [edgesKey, cardEls]);
 
   useLayoutEffect(measure, [measure, idsKey]);
@@ -289,59 +327,119 @@ export function Board({ state, agentId, messages, focusId, onToggleFocus, paused
   const isWaiting = (a: string, b: string) =>
     state.subAgents[a]?.waitingOn === b || state.subAgents[b]?.waitingOn === a;
 
+  /** The wire between Orca and a sub-agent that is working. */
+  const isBusySpoke = (a: string, b: string) =>
+    (a === ORCHESTRATOR || b === ORCHESTRATOR) &&
+    !state.run.finishedAt &&
+    state.subAgents[a === ORCHESTRATOR ? b : a]?.state === "working";
+
   const inboxFor = (id: string): CardCommon["inbox"] => {
     const m = inbox[id];
     return m ? { message: m, fromName: participantName(state, m.from) } : undefined;
   };
 
+  // A question must not sit below the fold: bring "You" into view when one opens.
+  const openId = requests.find((r) => r.status === "open")?.id;
+  useEffect(() => {
+    if (openId) cardEls.current.get(HUMAN)?.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+  }, [openId, cardEls, reduce]);
+
+  // An agent with one worker shows as Orca and a feed of the work, instead of a ring of cards.
+  const solo = subs.length <= 1;
+
+  const renderNode = (id: string) => {
+    const common: CardCommon = {
+      sending: Boolean(sending[id]),
+      // With one worker, messages show up in its feed instead.
+      inbox: solo ? undefined : inboxFor(id),
+      focus: focusOf(id),
+      // Focus picks out some of many wires; there is nothing to pick between with one worker.
+      onToggleFocus: () => !solo && onToggleFocus(id),
+      cardRef: cardRef(id),
+    };
+    if (id === ORCHESTRATOR) return <OrcaHub {...common} status={state.run.status} message={inbox[id]} quiet={solo} />;
+    if (id === HUMAN) {
+      return (
+        <HumanCard
+          {...common}
+          requests={requests}
+          askerName={(sid) => participantName(state, sid)}
+          onRespond={onRespond}
+        />
+      );
+    }
+    const sub = state.subAgents[id];
+    return sub ? <SubAgentCard {...common} sub={sub} /> : null;
+  };
+
+  const slots = SLOTS[Math.min(team.length, 8)] ?? [];
+
   return (
-    <section
-      ref={boardRef}
-      className={cn(
-        "board dot-grid @container relative overflow-hidden rounded-[20px] border bg-panel px-[30px] py-[34px] max-[920px]:px-4 max-[920px]:py-6",
-        focusId && "focusing",
-      )}
-      aria-label="Sub-agent board"
-    >
-      <svg className="pointer-events-none absolute inset-0 z-0 size-full overflow-visible" aria-hidden="true">
-        {edges.map((key) => {
-          const [a, b] = key.split("|");
-          const cls = ["wire"];
-          if (live[key]) cls.push("live", KIND_TONE[live[key]]);
-          if (isWaiting(a, b)) cls.push("wait");
-          if (focusId && (a === focusId || b === focusId)) cls.push("hl");
-          return <path key={key} ref={pathRef(key)} d={geo[key] ?? ""} className={cls.join(" ")} />;
-        })}
-      </svg>
-      {/* Cards share a row --cols at a time, two on a narrow board and one on a very narrow one. */}
-      <div
-        className="relative z-1 flex flex-wrap justify-center gap-x-11 gap-y-[46px] @max-[440px]:gap-[30px] [&>*]:min-w-0 [&>*]:flex-[0_1_calc((100%-(var(--cols)-1)*44px)/var(--cols))] @max-[700px]:[&>*]:basis-[calc((100%-44px)/2)] @max-[440px]:[&>*]:basis-full"
-        style={{ "--cols": ids.length <= 4 ? 2 : 3 } as React.CSSProperties}
+    // The board grows past its frame when the cards need more room, and scrolls inside it.
+    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto bg-panel">
+      <section
+        ref={boardRef}
+        className={cn(
+          "board dot-grid @container relative flex min-h-full flex-col overflow-hidden px-9 py-8 max-[920px]:px-4 max-[920px]:py-6",
+          // The feed scrolls by itself, so the board is exactly as tall as its frame.
+          solo && "min-[921px]:h-full min-[921px]:min-h-[440px]",
+          focusId && "focusing",
+        )}
+        aria-label="Agent board"
       >
-        {ids.map((id) => {
-          const common: CardCommon = {
-            sending: Boolean(sending[id]),
-            inbox: inboxFor(id),
-            focus: focusOf(id),
-            onToggleFocus: () => onToggleFocus(id),
-            cardRef: cardRef(id),
-          };
-          if (id === HUMAN) {
-            return (
-              <HumanCard
-                key={id}
-                {...common}
-                requests={requests}
-                askerName={(sid) => participantName(state, sid)}
-                onRespond={onRespond}
-              />
-            );
-          }
-          const sub = state.subAgents[id];
-          return sub ? <SubAgentCard key={id} {...common} sub={sub} /> : null;
-        })}
-      </div>
-      <svg className="pointer-events-none absolute inset-0 z-3 size-full overflow-visible" ref={fxRef} aria-hidden="true" />
-    </section>
+        <svg className="pointer-events-none absolute inset-0 z-0 size-full overflow-visible" aria-hidden="true">
+          {edges.map((key) => {
+            const [a, b] = key.split("|");
+            const cls = ["wire"];
+            if (live[key]) cls.push("live", KIND_TONE[live[key]]);
+            else if (isBusySpoke(a, b)) cls.push("busy");
+            if (isWaiting(a, b)) cls.push("wait");
+            if (focusId && (a === focusId || b === focusId)) cls.push("hl");
+            return <path key={key} ref={pathRef(key)} d={geo[key] ?? ""} className={cls.join(" ")} />;
+          })}
+        </svg>
+        {solo ? (
+          <div className="relative z-1 mx-auto flex min-h-0 w-full max-w-[1240px] flex-1 items-stretch gap-14 max-[920px]:flex-col max-[920px]:gap-8">
+            {/* "You" comes in under Orca, so a question doesn't move or shrink the feed. */}
+            <div className="flex w-[250px] flex-none flex-col items-center justify-center gap-10 max-[920px]:w-full max-[920px]:gap-6">
+              {renderNode(ORCHESTRATOR)}
+              {hasHuman && <div className="w-full max-w-[420px]">{renderNode(HUMAN)}</div>}
+            </div>
+            <div className="min-h-0 min-w-0 flex-1 max-[920px]:h-[440px] max-[920px]:flex-none">
+              {subs[0] && (
+                <WorkerFeed
+                  sub={subs[0]}
+                  name={state.agents[agentId]?.name ?? subs[0].name}
+                  items={feed}
+                  startedAt={state.run.startedAt}
+                  sending={Boolean(sending[subs[0].id])}
+                  cardRef={cardRef(subs[0].id)}
+                />
+              )}
+            </div>
+          </div>
+        ) : (
+          // A ring of cards with Orca in the middle; on a narrow board Orca leads and the cards follow in rows.
+          <div className="relative z-1 grid flex-1 grid-cols-3 grid-rows-3 place-items-center gap-x-[clamp(28px,5cqw,72px)] gap-y-7 @max-[760px]:grid-cols-2 @max-[760px]:grid-rows-none @max-[760px]:gap-x-8 @max-[760px]:gap-y-10 @max-[460px]:grid-cols-1">
+            {ids.map((id) => {
+              const [col, row] = id === ORCHESTRATOR ? [2, 2] : (slots[team.indexOf(id)] ?? []);
+              return (
+                <div
+                  key={id}
+                  className={cn(
+                    "min-w-0 @min-[760px]:col-(--col) @min-[760px]:row-(--row)",
+                    id === ORCHESTRATOR ? "@max-[760px]:col-span-full" : "w-full max-w-[330px]",
+                  )}
+                  style={{ "--col": col ?? "auto", "--row": row ?? "auto" } as React.CSSProperties}
+                >
+                  {renderNode(id)}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <svg className="pointer-events-none absolute inset-0 z-3 size-full overflow-visible" ref={fxRef} aria-hidden="true" />
+      </section>
+    </div>
   );
 }

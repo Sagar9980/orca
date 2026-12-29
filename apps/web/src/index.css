@@ -267,28 +267,29 @@
 
 /* ---------- Effects that read better as CSS ---------- */
 @layer components {
-  /* Run board: sonar rings behind the cards, and a pulse from the middle. */
+  /* Run board: sonar rings behind the cards, and a pulse from Orca. Board.tsx sets where Orca is. */
   .board::before {
     content: "";
     position: absolute;
-    inset: -40%;
+    inset: 0;
     pointer-events: none;
     background: repeating-radial-gradient(
-      circle at 50% 50%,
+      circle at var(--hub-x, 50%) var(--hub-y, 50%),
       transparent 0 110px,
       var(--color-glow) 111px 112px,
       transparent 113px 140px
     );
-    mask-image: radial-gradient(circle at 50% 50%, #000 20%, transparent 62%);
+    mask-image: radial-gradient(circle at var(--hub-x, 50%) var(--hub-y, 50%), #000 20%, transparent 75%);
   }
+  /* Drawn large and scaled down, so its line stays thin as it spreads. */
   .board::after {
     content: "";
     position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 40px;
-    height: 40px;
-    margin: -20px;
+    left: var(--hub-x, 50%);
+    top: var(--hub-y, 50%);
+    width: 640px;
+    height: 640px;
+    margin: -320px;
     border-radius: 50%;
     border: 1px solid var(--color-primary);
     opacity: 0;
@@ -297,11 +298,11 @@
   }
   @keyframes sonar {
     0% {
-      transform: scale(0.2);
+      transform: scale(0.08);
       opacity: 0.5;
     }
     100% {
-      transform: scale(28);
+      transform: scale(2);
       opacity: 0;
     }
   }
@@ -314,6 +315,11 @@
     transition:
       opacity 0.25s,
       stroke 0.25s;
+  }
+  .wire.busy {
+    stroke: color-mix(in oklab, var(--color-primary) 60%, var(--color-border-strong));
+    stroke-dasharray: 3 9;
+    animation: flow 1.6s linear infinite;
   }
   .wire.wait {
     stroke: var(--color-warning);
@@ -356,6 +362,37 @@
   }
   .pk .t1 {
     opacity: 0.7;
+  }
+
+  /* Orca on the board: two arcs turning around it while a run is going. */
+  .hub::before,
+  .hub::after {
+    content: "";
+    position: absolute;
+    inset: -9px;
+    border-radius: 50%;
+    border: 1.5px solid transparent;
+    border-top-color: var(--tone);
+    opacity: 0;
+    transition: opacity 0.4s;
+  }
+  .hub::after {
+    inset: -16px;
+    border-top-color: transparent;
+    border-bottom-color: var(--tone);
+  }
+  .hub.is-live::before {
+    opacity: 0.8;
+    animation: orbit 3.2s linear infinite;
+  }
+  .hub.is-live::after {
+    opacity: 0.35;
+    animation: orbit 5.5s linear infinite reverse;
+  }
+  @keyframes orbit {
+    to {
+      transform: rotate(360deg);
+    }
   }
 
   /* Activity bars: <span class="bars"><i/>…</span>, moving while `is-active`. */

@@ -52,7 +52,7 @@ export function ReviewPanel({ run, branch }: { run: Run; branch: RunBranch }) {
   const removed = changes?.files.reduce((n, f) => n + f.removed, 0) ?? 0;
 
   return (
-    <section className="mx-auto mb-5 max-w-[1480px] rounded-xl border bg-panel text-[13px]">
+    <section className="text-[13px]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
         <span className="text-faint [&_svg]:size-3.5">
           <BranchIcon />

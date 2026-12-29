@@ -56,7 +56,7 @@ export function useTweenedNumber(target: number, ms = 700): number {
   return value;
 }
 
-type Theme = "light" | "dark";
+export type Theme = "light" | "dark";
 
 /** Follows the OS until the user picks a theme, then remembers the choice. */
 export function useTheme() {
@@ -71,6 +71,12 @@ export function useTheme() {
     void desktop?.setTheme(theme ?? "system").catch(() => {});
   }, [theme]);
 
+  /** Null goes back to following the OS. */
+  const pick = useCallback((next: Theme | null) => {
+    writePref("orca-theme", next ?? "system");
+    setTheme(next);
+  }, []);
+
   const toggle = useCallback(() => {
     setTheme((current) => {
       const isDark = current ? current === "dark" : !matchMedia("(prefers-color-scheme: light)").matches;
@@ -80,7 +86,7 @@ export function useTheme() {
     });
   }, []);
 
-  return toggle;
+  return { theme, pick, toggle };
 }
 
 /** Re-renders every `ms` while `active` is true and returns the current time. */

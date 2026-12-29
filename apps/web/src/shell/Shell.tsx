@@ -22,6 +22,8 @@ interface Props {
   route: ShellRoute;
   /** Null in the desktop app, which needs no account. */
   user: { name: string; email: string } | null;
+  /** The settings popup is over this screen, which then takes no clicks, keys or focus. */
+  settingsOpen: boolean;
   onToggleTheme: () => void;
 }
 
@@ -40,7 +42,7 @@ function useMedia(query: string): boolean {
 }
 
 /** The app: projects sidebar on the left, the current screen on the right. */
-export function Shell({ route, user, onToggleTheme }: Props) {
+export function Shell({ route, user, settingsOpen, onToggleTheme }: Props) {
   const { projects, loaded } = useProjects();
   const narrow = useMedia(NARROW);
   const [drawer, setDrawer] = useState(false);
@@ -68,9 +70,9 @@ export function Shell({ route, user, onToggleTheme }: Props) {
     showToast(`Your email is verified. Welcome to Orca, ${user?.name.split(" ")[0] || "there"}.`);
   }, [query, showToast, user?.name]);
 
-  // Close the mobile drawer whenever the screen changes.
+  // Close the mobile drawer whenever the screen changes or settings open.
   const routeKey = JSON.stringify(route);
-  useEffect(() => setDrawer(false), [routeKey]);
+  useEffect(() => setDrawer(false), [routeKey, settingsOpen]);
 
   const togglePin = useCallback(() => {
     setPinned((p) => {
@@ -80,7 +82,7 @@ export function Shell({ route, user, onToggleTheme }: Props) {
   }, []);
 
   useEffect(() => {
-    if (route.view !== "run" || narrow) return;
+    if (route.view !== "run" || narrow || settingsOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
@@ -89,7 +91,7 @@ export function Shell({ route, user, onToggleTheme }: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [route.view, narrow, togglePin]);
+  }, [route.view, narrow, settingsOpen, togglePin]);
 
   const addFolder = useCallback(async (): Promise<Project | null> => {
     if (!desktop) return null;
@@ -155,6 +157,7 @@ export function Shell({ route, user, onToggleTheme }: Props) {
   return (
     <ShellContext.Provider value={actions}>
       <div
+        inert={settingsOpen}
         className={cn(
           "fixed inset-x-0 top-tb bottom-0 grid grid-cols-[264px_minmax(0,1fr)] bg-background transition-[grid-template-columns] duration-200 max-[780px]:grid-cols-[minmax(0,1fr)] motion-reduce:transition-none",
           rail && "grid-cols-[60px_minmax(0,1fr)]",
@@ -171,6 +174,7 @@ export function Shell({ route, user, onToggleTheme }: Props) {
             route={route}
             user={user}
             folded={rail}
+            settingsOpen={settingsOpen}
             onToggleTheme={onToggleTheme}
             pin={inRun && !narrow ? { pinned, toggle: togglePin } : null}
           />

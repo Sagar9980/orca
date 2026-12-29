@@ -6,7 +6,7 @@ import { Spinner } from "../components/ui/spinner";
 import { cn } from "../lib/utils";
 import { bridgeError, desktop, EFFORTS, type ClaudeLoginStatus, type Effort, type ListedModel } from "../lib/desktop";
 import { readPref, writePref } from "../lib/hooks";
-import { navigate } from "../router";
+import { navigate, useLocation } from "../router";
 import { startRun } from "../projects/store";
 import { Menu, MenuHead, MenuItem, MenuNote, MenuSeparator, Popover } from "./Popover";
 import { ProjectGlyph, ProjectMenu } from "./ProjectMenu";
@@ -130,8 +130,12 @@ export function Composer({ projects, project, onSelectProject }: Props) {
     };
   }, [project?.id, project?.folder, project?.defaultBranch]);
 
+  // Keys and the Claude login can change in settings, which open over this screen: both are read again on closing.
+  const inSettings = useLocation().path === "/account";
+
   // Model lists come from the keys on this computer. A pick is remembered there, so the next run calls it.
   useEffect(() => {
+    if (inSettings) return;
     const bridge = desktop;
     if (!bridge || !project?.folder) {
       setModels(null);
@@ -156,11 +160,11 @@ export function Composer({ projects, project, onSelectProject }: Props) {
     return () => {
       live = false;
     };
-  }, [project?.folder]);
+  }, [project?.folder, inSettings]);
 
-  // Checked once: it starts Claude Code without a prompt, which takes a moment but costs nothing.
+  // It starts Claude Code without a prompt, which takes a moment but costs nothing.
   useEffect(() => {
-    if (!desktop) return;
+    if (!desktop || inSettings) return;
     let live = true;
     desktop
       .claudeLogin()
@@ -169,7 +173,7 @@ export function Composer({ projects, project, onSelectProject }: Props) {
     return () => {
       live = false;
     };
-  }, []);
+  }, [inSettings]);
 
   useLayoutEffect(() => {
     const el = textRef.current;
@@ -506,7 +510,14 @@ export function Composer({ projects, project, onSelectProject }: Props) {
               <MenuNote>Loading models…</MenuNote>
             ) : listed.length === 0 ? (
               <MenuNote>
-                <button type="button" className="text-primary" onClick={() => navigate("/account")}>
+                <button
+                  type="button"
+                  className="text-primary"
+                  onClick={() => {
+                    close();
+                    navigate("/account");
+                  }}
+                >
                   Add an API key
                 </button>{" "}
                 to call a model with your own account.

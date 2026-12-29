@@ -16,6 +16,7 @@ interface Props {
   route: ShellRoute;
   /** Null in the desktop app, which needs no account. */
   user: { name: string; email: string } | null;
+  settingsOpen: boolean;
   /** Shown only in a workspace, where the sidebar can fold into an icon strip. */
   pin: { pinned: boolean; toggle: () => void } | null;
   onToggleTheme: () => void;
@@ -59,7 +60,7 @@ function readOpen(): Set<string> {
   }
 }
 
-export function Sidebar({ route, user, pin, folded, onToggleTheme }: Props & { folded: boolean }) {
+export function Sidebar({ route, user, settingsOpen, pin, folded, onToggleTheme }: Props & { folded: boolean }) {
   const { projects, loaded, error } = useProjects();
   const [open, setOpen] = useState(readOpen);
   const [menu, setMenu] = useState(false);
@@ -211,7 +212,18 @@ export function Sidebar({ route, user, pin, folded, onToggleTheme }: Props & { f
         </div>
 
         <div className="flex w-full flex-none items-center gap-1 border-t pt-2">
-          <Link to="/account" className={row} title={user ? "Account settings" : "Settings"}>
+          <Link
+            to="/account"
+            className={row}
+            title={user ? "Account settings" : "Settings"}
+            aria-current={settingsOpen ? "page" : undefined}
+            onClick={(e) => {
+              // As with a run: focus coming back here when settings close would hold a folded sidebar open.
+              if (!folded || e.detail === 0) return;
+              e.currentTarget.blur();
+              setShut(true);
+            }}
+          >
             <span className="grid size-6 flex-none place-items-center rounded-[7px] bg-[color-mix(in_oklab,var(--color-primary)_15%,var(--color-card))] font-mono text-[10px] leading-none font-semibold text-primary [&_svg]:size-3.5">
               {user ? initials(name) : <GearIcon />}
             </span>
