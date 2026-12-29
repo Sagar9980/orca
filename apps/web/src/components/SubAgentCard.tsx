@@ -113,20 +113,26 @@ export function SubAgentCard({ sub, sending, inbox, focus, onToggleFocus, cardRe
       </p>
       <footer className={cardFoot}>
         <span>{formatTokens(sub.tokens)} tokens</span>
-        <span
-          className={cn(
-            "bars flex h-3 items-end gap-0.5 [&>i]:h-[30%] [&>i]:w-[3px] [&>i]:opacity-50",
-            typing && "is-active",
-          )}
-          aria-hidden="true"
-        >
-          {MINI_BARS.map((i) => (
-            <i key={i} />
-          ))}
-        </span>
+        <ActivityBars active={typing} />
       </footer>
       <Inbox inbox={inbox} />
     </article>
+  );
+}
+
+export function ActivityBars({ active }: { active: boolean }) {
+  return (
+    <span
+      className={cn(
+        "bars flex h-3 items-end gap-0.5 [&>i]:h-[30%] [&>i]:w-[3px] [&>i]:opacity-50",
+        active && "is-active",
+      )}
+      aria-hidden="true"
+    >
+      {MINI_BARS.map((i) => (
+        <i key={i} />
+      ))}
+    </span>
   );
 }
 

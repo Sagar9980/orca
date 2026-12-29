@@ -1,9 +1,10 @@
+import { useState } from "react";
 import type { Message, RunState } from "@orca/shared";
+import { readPref, writePref } from "../lib/hooks";
 import { formatClock, MESSAGE_KIND_LABEL, participantName } from "../lib/labels";
 import { KIND_TONE } from "../lib/tones";
 import { cn } from "../lib/utils";
-import { ArrowIcon } from "./icons";
-import { Badge } from "./ui/badge";
+import { ArrowIcon, ChevronIcon } from "./icons";
 import { Button } from "./ui/button";
 
 interface Props {
@@ -14,58 +15,83 @@ interface Props {
 }
 
 const MAX_ROWS = 40;
+const OPEN_KEY = "orca-comms-open";
 
+/** The team's messages, docked under the board: one line with the latest, or the log when opened. */
 export function Comms({ state, messages, focusId, onClearFocus }: Props) {
+  const [open, setOpen] = useState(() => readPref(OPEN_KEY) === "1");
   const start = Date.parse(state.run.startedAt);
-  const rows = messages
-    .filter((m) => !focusId || m.from === focusId || m.to === focusId)
-    .slice(-MAX_ROWS)
-    .reverse();
+  const shown = messages.filter((m) => !focusId || m.from === focusId || m.to === focusId);
+  const latest = shown.at(-1);
+
+  const toggle = () => {
+    writePref(OPEN_KEY, open ? "0" : "1");
+    setOpen(!open);
+  };
 
   return (
-    <section className="overflow-hidden rounded-2xl border bg-panel" aria-label="Comms log">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-        <h2 className="font-display text-[15px] leading-none font-bold">Comms</h2>
-        <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
-          <span>{focusId ? `Messages to and from ${participantName(state, focusId)}` : "All messages in this team"}</span>
-          {focusId && (
-            <Button variant="link" onClick={onClearFocus}>
-              Show all
-            </Button>
+    <section className="flex-none border-t text-xs" aria-label="Messages">
+      <div className="flex h-9 items-center gap-3 pr-4">
+        <button
+          type="button"
+          className="flex h-full min-w-0 flex-1 items-center gap-2 pl-4 text-left text-muted-foreground hover:text-foreground"
+          aria-expanded={open}
+          onClick={toggle}
+        >
+          <span className={cn("flex-none transition-transform [&_svg]:size-2.5", open ? "rotate-90" : "-rotate-90")}>
+            <ChevronIcon />
+          </span>
+          {open || !latest ? (
+            <span className="truncate">
+              {focusId ? `Messages to and from ${participantName(state, focusId)}` : latest ? "Messages" : "No messages yet"}
+            </span>
+          ) : (
+            // A new key per message, so each one lights up as it arrives.
+            <span key={latest.id} className={cn(KIND_TONE[latest.kind], "flex min-w-0 animate-flash items-center gap-2")}>
+              <Route state={state} message={latest} />
+              <span className="truncate">{latest.text}</span>
+            </span>
           )}
-        </div>
-      </div>
-      <ul className="max-h-[290px] overflow-y-auto py-1.5">
-        {rows.length === 0 && (
-          <li className="px-4 py-[9px] text-muted-foreground">
-            <p>No messages yet. They appear here as sub-agents talk to each other.</p>
-          </li>
+        </button>
+        {focusId && (
+          <Button variant="link" onClick={onClearFocus}>
+            Show all
+          </Button>
         )}
-        {rows.map((m) => (
-          <li
-            key={m.id}
-            className={cn(
-              KIND_TONE[m.kind],
-              "grid animate-flash grid-cols-[52px_minmax(0,1fr)] gap-3 px-4 py-[9px] [&+&]:border-t [&+&]:border-border/60",
-            )}
-          >
-            <time className="font-mono text-[11.5px] leading-[1.7] text-faint tabular-nums">
-              {formatClock(Date.parse(m.at) - start)}
-            </time>
-            <div>
-              <div className="flex flex-wrap items-center gap-1.5 text-[13px] [&_b]:font-semibold [&_svg]:h-2.5 [&_svg]:w-3.5 [&_svg]:text-faint">
-                <b>{participantName(state, m.from)}</b>
-                <ArrowIcon />
-                <b>{participantName(state, m.to)}</b>
-                <Badge tone={KIND_TONE[m.kind]} className="ml-1 px-1.5 py-[3px]">
-                  {MESSAGE_KIND_LABEL[m.kind]}
-                </Badge>
-              </div>
-              <p className="mt-[3px] text-[13px] wrap-anywhere whitespace-pre-line text-muted-foreground">{m.text}</p>
-            </div>
-          </li>
-        ))}
-      </ul>
+        <span className="flex-none font-mono text-[10.5px] text-faint tabular-nums">{shown.length}</span>
+      </div>
+      {open && latest && (
+        <ul className="max-h-[min(200px,28vh)] overflow-y-auto pb-2">
+          {shown
+            .slice(-MAX_ROWS)
+            .reverse()
+            .map((m) => (
+              <li
+                key={m.id}
+                className={cn(KIND_TONE[m.kind], "flex animate-flash items-baseline gap-2.5 px-4 py-1 leading-[1.5]")}
+              >
+                <time className="flex-none font-mono text-[10.5px] text-faint tabular-nums">
+                  {formatClock(Date.parse(m.at) - start)}
+                </time>
+                <Route state={state} message={m} />
+                <p className="min-w-0 wrap-anywhere whitespace-pre-line text-muted-foreground">{m.text}</p>
+              </li>
+            ))}
+        </ul>
+      )}
     </section>
+  );
+}
+
+/** "Lead → Schema", with a dot in the message's color. */
+function Route({ state, message }: { state: RunState; message: Message }) {
+  return (
+    <span className="inline-flex flex-none items-center gap-1.5 text-foreground [&_svg]:h-2 [&_svg]:w-3 [&_svg]:text-faint">
+      <span className="size-1.5 rounded-full bg-(--tone)" title={MESSAGE_KIND_LABEL[message.kind]} />
+      <span className="sr-only">{MESSAGE_KIND_LABEL[message.kind]}:</span>
+      {participantName(state, message.from)}
+      <ArrowIcon />
+      {participantName(state, message.to)}
+    </span>
   );
 }

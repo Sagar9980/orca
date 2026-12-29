@@ -59,7 +59,7 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
     [run.id, folder],
   );
   useEffect(() => () => source.close?.(), [source]);
-  const { state, send } = useRun(source);
+  const { state, feeds, send } = useRun(source);
   // A run the user just created starts by itself; one reopened later waits for Start, so a page view spends nothing.
   const autoStart = useMemo(() => Boolean(folder) && willStartOnOpen(run.id), [run.id, folder]);
   useEffect(() => {
@@ -99,11 +99,13 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
       });
   };
 
+  const agent = state && ((selectedId && state.agents[selectedId]) || Object.values(state.agents)[0]);
+  // A run with one Builder has no list of agents to show. A team starts with one agent too, but more are coming.
+  const alone = Boolean(folder) && run.team !== true;
   const select = (id: string) => {
     setSelectedId(id);
     writePref("orca-agent", id);
   };
-  const agent = state && ((selectedId && state.agents[selectedId]) || Object.values(state.agents)[0]);
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", paused && "paused")}>
@@ -199,73 +201,81 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
           plays a sample team instead of working on {project.name}.
         </p>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto p-5 max-[780px]:p-4">
-        {state && agent && folder && finished && !live?.inPlace && (live?.workBranch || live?.landed) && (
-          <ReviewPanel run={state.run} branch={{ runId: run.id, folder, base: run.branch }} />
-        )}
-        {state && agent ? (
-          <div className="mx-auto grid max-w-[1480px] grid-cols-[300px_minmax(0,1fr)] gap-7 max-[920px]:grid-cols-[minmax(0,1fr)]">
-            <AgentRail state={state} selectedId={agent.id} onSelect={select} />
+      {state && agent ? (
+        <div className="flex min-h-0 flex-1 max-[920px]:flex-col">
+          {!alone && <AgentRail state={state} selectedId={agent.id} onSelect={select} />}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {folder && finished && !live?.inPlace && (live?.workBranch || live?.landed) && (
+              <div className="max-h-[45%] flex-none overflow-y-auto border-b">
+                <ReviewPanel run={state.run} branch={{ runId: run.id, folder, base: run.branch }} />
+              </div>
+            )}
             <Stage
               key={agent.id}
               state={state}
               agent={agent}
+              feed={feeds[agent.id] ?? []}
+              alone={alone}
               paused={paused}
               onRespond={(requestId, response) => send({ type: "human.respond", runId: state.run.id, requestId, response })}
             />
           </div>
-        ) : folder ? (
-          <Boot className="min-h-[50vh] gap-3.5 font-sans [&_b]:font-medium [&_b]:text-foreground [&_p]:max-w-[520px] [&_p]:leading-[1.55]">
-            {state || (autoStart && !startError) ? (
-              <p>{state?.run.summary ?? "Starting…"}</p>
-            ) : (
-              <>
-                {run.team && (
-                  <p>
-                    A team will take this on: a Planner plans it, then a Builder makes the change, a Tester checks it
-                    and a Reviewer reads it. Orca runs the plan's checks and sends failures back to the Builder.
-                  </p>
-                )}
-                {run.worktree === false ? (
-                  <p>
-                    {run.team ? "The team" : "A Builder agent"} will work live in your {project.name} folder on{" "}
-                    <b>{run.branch}</b>, without a worktree. You'll see its changes as it makes them, and they're left
-                    uncommitted for you to review. It edits files and runs commands on its own, asks you before
-                    installing packages, going online or reading .env files.
-                  </p>
-                ) : (
-                  <p>
-                    {run.team ? "The team" : "A Builder agent"} will work on {project.name} in a worktree on its own{" "}
-                    <b>orca/run-*</b> branch, made from <b>{run.branch}</b>. Your folder isn't touched. It edits files
-                    and runs commands on its own, asks you before installing packages, going online or reading .env
-                    files.
-                  </p>
-                )}
-                {changes > 0 && run.worktree !== false && (
-                  <p className="rounded-lg border border-warning/45 bg-warning/10 px-3.5 py-2.5 text-left text-sm">
-                    You have {changes} uncommitted {changes === 1 ? "change" : "changes"} in {project.name}. The agent
-                    starts from your last commit, so it won't see {changes === 1 ? "it" : "them"}. Commit first if
-                    the task depends on {changes === 1 ? "it" : "them"}.
-                  </p>
-                )}
-                <Button
-                  size="lg"
-                  onClick={() => {
-                    setStartError(null);
-                    send({ type: "run.create", idea: run.title });
-                  }}
-                >
-                  <PlayIcon />
-                  Start run
-                </Button>
-              </>
-            )}
-            {startError && <p className="text-destructive">{startError}</p>}
-          </Boot>
-        ) : (
-          <Boot className="min-h-[50vh]">Starting agents…</Boot>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 max-[780px]:p-4">
+          {folder ? (
+            <Boot className="min-h-[50vh] gap-3.5 font-sans [&_b]:font-medium [&_b]:text-foreground [&_p]:max-w-[520px] [&_p]:leading-[1.55]">
+              {state || (autoStart && !startError) ? (
+                <p>{state?.run.summary ?? "Starting…"}</p>
+              ) : (
+                <>
+                  {run.team && (
+                    <p>
+                      A team will take this on: a Planner plans it, then a Builder makes the change, a Tester checks it
+                      and a Reviewer reads it. Orca runs the plan's checks and sends failures back to the Builder.
+                    </p>
+                  )}
+                  {run.worktree === false ? (
+                    <p>
+                      {run.team ? "The team" : "A Builder agent"} will work live in your {project.name} folder on{" "}
+                      <b>{run.branch}</b>, without a worktree. You'll see its changes as it makes them, and they're left
+                      uncommitted for you to review. It edits files and runs commands on its own, asks you before
+                      installing packages, going online or reading .env files.
+                    </p>
+                  ) : (
+                    <p>
+                      {run.team ? "The team" : "A Builder agent"} will work on {project.name} in a worktree on its own{" "}
+                      <b>orca/run-*</b> branch, made from <b>{run.branch}</b>. Your folder isn't touched. It edits files
+                      and runs commands on its own, asks you before installing packages, going online or reading .env
+                      files.
+                    </p>
+                  )}
+                  {changes > 0 && run.worktree !== false && (
+                    <p className="rounded-lg border border-warning/45 bg-warning/10 px-3.5 py-2.5 text-left text-sm">
+                      You have {changes} uncommitted {changes === 1 ? "change" : "changes"} in {project.name}. The agent
+                      starts from your last commit, so it won't see {changes === 1 ? "it" : "them"}. Commit first if
+                      the task depends on {changes === 1 ? "it" : "them"}.
+                    </p>
+                  )}
+                  <Button
+                    size="lg"
+                    onClick={() => {
+                      setStartError(null);
+                      send({ type: "run.create", idea: run.title });
+                    }}
+                  >
+                    <PlayIcon />
+                    Start run
+                  </Button>
+                </>
+              )}
+              {startError && <p className="text-destructive">{startError}</p>}
+            </Boot>
+          ) : (
+            <Boot className="min-h-[50vh]">Starting agents…</Boot>
+          )}
+        </div>
+      )}
     </div>
   );
 }

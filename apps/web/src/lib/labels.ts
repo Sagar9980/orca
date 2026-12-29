@@ -1,4 +1,4 @@
-import { HUMAN, ORCHESTRATOR, type AgentStatus, type MessageKind, type RunState, type SubAgentState } from "@orca/shared";
+import { HUMAN, ORCHESTRATOR, teamOf, type AgentStatus, type MessageKind, type RunState, type SubAgentState } from "@orca/shared";
 
 export const AGENT_STATUS_LABEL: Record<AgentStatus, string> = {
   queued: "Queued",
@@ -28,7 +28,10 @@ export const MESSAGE_KIND_LABEL: Record<MessageKind, string> = {
 export function participantName(state: RunState, id: string): string {
   if (id === HUMAN) return "You";
   if (id === ORCHESTRATOR) return "Orca";
-  return state.subAgents[id]?.name ?? id;
+  const sub = state.subAgents[id];
+  // A lone worker goes by its agent's name: "Builder", not "Worker".
+  if (sub && teamOf(state, sub.agentId).length === 1) return state.agents[sub.agentId]?.name ?? sub.name;
+  return sub?.name ?? id;
 }
 
 export function initials(name: string): string {
