@@ -9,6 +9,7 @@ user would notice; `pnpm release` moves them under the new version, and they bec
 - The run page gives the agents the whole center, with Orca drawn among them and wired to each one. The agent list and
   the messages are smaller; messages open from one line at the bottom.
 - A run with one agent shows everything it does and says as a live feed, also when you open the run again later.
+- In a team run the board moves to the next agent when one finishes.
 
 ## 0.1.1 - 2026-12-28
 

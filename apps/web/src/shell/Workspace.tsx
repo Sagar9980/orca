@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Project, RunSummary } from "@orca/shared";
+import { openHumanRequests, type Project, type RunState, type RunSummary } from "@orca/shared";
 import { AgentRail } from "../components/AgentRail";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { Boot } from "../components/Boot";
@@ -8,7 +8,7 @@ import { Button } from "../components/ui/button";
 import { BranchIcon, MenuIcon, PauseIcon, PlayIcon } from "../components/icons";
 import { Stage } from "../components/Stage";
 import { desktop } from "../lib/desktop";
-import { readPref, writePref, useNow } from "../lib/hooks";
+import { useNow } from "../lib/hooks";
 import { formatClock } from "../lib/labels";
 import { RUN_TONE } from "../lib/tones";
 import { cn } from "../lib/utils";
@@ -28,6 +28,17 @@ const STATUS_TEXT: Record<string, string> = {
   done: "Done",
   failed: "Failed",
 };
+
+/** Agents that are at work or have a question open, in the order they started. */
+function busyAgents(state: RunState): string[] {
+  const asking = new Set(openHumanRequests(state).map((r) => r.agentId));
+  return Object.values(state.agents)
+    .filter((a) => (a.status !== "done" && a.status !== "queued") || asking.has(a.id))
+    .map((a) => a.id);
+}
+
+/** Long enough for an agent's last message to reach Orca before the board moves on. */
+const FOLLOW_MS = 1500;
 
 /** "/p/:slug/r/:runId" — the full-size agent workspace for one run. */
 export function Workspace({ project, run }: { project: Project; run: RunSummary }) {
@@ -81,7 +92,7 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
       live = false;
     };
   }, [folder, Boolean(state)]);
-  const [selectedId, setSelectedId] = useState(() => readPref("orca-agent"));
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const live = state?.run;
   const finished = Boolean(live?.finishedAt);
@@ -102,9 +113,19 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
   const agent = state && ((selectedId && state.agents[selectedId]) || Object.values(state.agents)[0]);
   // A run with one Builder has no list of agents to show. A team starts with one agent too, but more are coming.
   const alone = Boolean(folder) && run.team !== true;
+  // The board follows the work: when the agent on it is finished, it moves to the next busy one. Picking an agent
+  // that isn't busy holds the board there, until a busy one is picked.
+  const [held, setHeld] = useState(false);
+  const busy = state && !finished ? busyAgents(state) : [];
+  const next = !held && agent && !busy.includes(agent.id) ? busy[0] : undefined;
+  useEffect(() => {
+    if (!next) return;
+    const timer = setTimeout(() => setSelectedId(next), FOLLOW_MS);
+    return () => clearTimeout(timer);
+  }, [next]);
   const select = (id: string) => {
     setSelectedId(id);
-    writePref("orca-agent", id);
+    setHeld(!busy.includes(id));
   };
 
   return (
