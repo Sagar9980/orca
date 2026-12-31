@@ -23,8 +23,10 @@ pnpm monorepo, TypeScript everywhere.
 - `packages/engine`: the agent engine (LangGraph worker loop + tools). Plain Node; run it on the test project with
   `pnpm --filter @orca/engine fix` (`--model`, `--budget 0.25`, `--turns 30`; `--team` for a team run, with `--fake` for
   the scripted model or `--runner claude-code` for the user's Claude Code login); edits and ordinary commands run on their own,
-  installs, network, git history and `.env` reads ask y/n, and every command asks when the project holds a `.env`
-  file a script could read (`src/policy.ts`; worktree runs never get `.env` copied in); it works on its own `orca/run-*` branch
+  as do installs of listed packages, localhost requests and git commands that only list; new packages, the network and git
+  history ask y/n. Agents never open `.env` files: they may run the program that uses them, with the values hidden from
+  everything a tool returns (`src/secrets.ts`), and tell the user which names to add. When the project holds a `.env` file, only simple reads, the project's own checks
+  and program (test, lint, typecheck, build, start), localhost requests and git commands that only list run without a yes (`src/policy.ts`; worktree runs never get `.env` copied in); it works on its own `orca/run-*` branch
   in a git worktree, or live in the project folder on its current branch when the idea box's Worktree box is unchecked
   (`openFolder` in `src/workspace.ts`; changes are then left uncommitted). A run first fetches the branch's remote and starts from its
   new commits; on its own branch the agent commits each step, and a finished run's branch is merged, pushed for a PR

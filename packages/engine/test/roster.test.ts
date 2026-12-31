@@ -2,8 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { decideClaudeTool } from "../src/claudeCode.js";
-import { decide } from "../src/policy.js";
-import { isTestFile, readOnlyCommand, ROSTER } from "../src/roster.js";
+import { decide, readOnlyCommand } from "../src/policy.js";
+import { isTestFile, ROSTER } from "../src/roster.js";
 import { FIXTURE, testRepo } from "./helpers.js";
 
 const { builder, tester, reviewer } = ROSTER;

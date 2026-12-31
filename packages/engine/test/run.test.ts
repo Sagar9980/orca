@@ -79,7 +79,7 @@ describe("startRun", () => {
     const issues = Object.values(state.messages)
       .filter((m) => m.kind === "issue")
       .map((m) => m.text);
-    expect(issues).toContainEqual(expect.stringMatching(/^Not run: Running git stash list\. Denied by the human/));
+    expect(issues).toContainEqual(expect.stringMatching(/^Not run: Running curl --version\. Denied by the human/));
     // Creating a file needs no yes any more, so the run still has that change on its branch.
     expect(git(repo, "show", "--name-only", "--format=", "orca/run-r3")).toBe("ORCA_DEMO.md");
   });

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { decide, type Decision, type Policy } from "./policy.js";
+import { decide, readOnlyCommand, type Decision, type Policy } from "./policy.js";
 import type { Effort } from "./worker.js";
 
 // The agents a run can staff, as config: what each one is told, what the gate lets it do, and its share of the run's
@@ -29,30 +29,6 @@ const TEST_FILE =
 
 export function isTestFile(rel: string): boolean {
   return TEST_FILE.test(rel);
-}
-
-/** Commands that only read. Anything else, or any output redirect, is denied to a read-only role. */
-const READ_ONLY_COMMAND =
-  /^(cat|head|tail|less|ls|tree|wc|sort|uniq|cut|nl|grep|rg|find|file|stat|diff|echo|pwd|true|test|git\s+(diff|log|show|status|blame|grep|ls-files|rev-parse|merge-base))\b/;
-
-export function readOnlyCommand(command: string): boolean {
-  // `2>&1` and `>/dev/null` write nothing; any other redirect could.
-  const rest = command.replace(/\d?>&\d|\d?>\s*\/dev\/null/g, "");
-  if (/>|\btee\b|\$\(|`/.test(rest)) return false;
-  if (/\bfind\b[^|;&]*\s-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(rest)) return false;
-  // Flags that write a file (`sort -o`, `tree -o`, `--output`, `file -C`, uniq's second file argument) or run another
-  // program (`rg --pre`, `git grep -O`).
-  if (
-    /--output\b|--pre\b|--open-files-in-pager|\b(sort|tree)\b[^|;&\n]*\s-o|\bgit\s+grep\b[^|;&\n]*\s-O|\bfile\b[^|;&\n]*\s-C\b/.test(
-      rest,
-    ) ||
-    /\buniq(\s+-\S+)*\s+[^-\s|;&]\S*\s+[^-\s|;&]/.test(rest)
-  )
-    return false;
-  return rest
-    .split(/&&|\|\||[|;&\n]/)
-    .map((part) => part.trim())
-    .every((part) => part === "" || READ_ONLY_COMMAND.test(part));
 }
 
 /** A tool's path relative to the project, as the role rules compare it. */

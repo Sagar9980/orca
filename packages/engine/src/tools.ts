@@ -4,6 +4,8 @@ import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { PROFILE_FOLDER } from "./browserProfile.js";
+import { SECRETS_FILE } from "./policy.js";
+import { hideSecrets } from "./secrets.js";
 
 // The tools a worker can call. Every path is checked against the project folder after resolving symlinks, and
 // model input is validated here, since streamed tool input is not validated by the API.
@@ -50,7 +52,7 @@ const descriptions: Record<ToolName, string> = {
     "List files under a folder in the project, recursively. Skips .git, node_modules and dist. Folders below `depth` show as `name/`.",
   read_file:
     "Read a text file in the project. For a long file, read only the lines you need with offset and limit; search gives line numbers.",
-  search: "Search project files for a regular expression. Returns file:line: text for each match.",
+  search: "Search project files for a regular expression. Returns file:line: text for each match. Skips .env files.",
   edit_file:
     "Replace one exact occurrence of old_string with new_string in a file. With an empty old_string, creates the file.",
   run_command: "Run a shell command in the project root, e.g. the test suite. 60 second timeout. Background processes are stopped when the command ends.",
@@ -75,9 +77,9 @@ export async function runTool(root: string, name: string, input: unknown): Promi
   try {
     const realRoot = await fs.realpath(root);
     const content = await handlers[name as ToolName](realRoot, parsed.data as never);
-    return { content, isError: false };
+    return { content: hideSecrets(realRoot, content), isError: false };
   } catch (err) {
-    return { content: err instanceof Error ? err.message : String(err), isError: true };
+    return { content: hideSecrets(root, err instanceof Error ? err.message : String(err)), isError: true };
   }
 }
 
@@ -137,8 +139,23 @@ const handlers: { [K in ToolName]: (root: string, input: z.infer<(typeof schemas
     const start = await insideRoot(root, rel);
     const matches: string[] = [];
     const skipped: string[] = [];
+    const realRoot = await fs.realpath(root);
+    let secrets = false;
+    let outside = false;
     async function visit(p: string) {
       if (matches.length >= MAX_SEARCH_MATCHES) return;
+      // A link counts as what it points to; one that points nowhere has nothing to search.
+      const real = await fs.realpath(p).catch(() => null);
+      if (real === null && p !== start) return;
+      if (real !== null && real !== realRoot && !real.startsWith(realRoot + path.sep)) {
+        outside = true;
+        return;
+      }
+      // Agents never read a secrets file (policy.ts).
+      if (SECRETS_FILE.test(p) || SECRETS_FILE.test(real ?? p)) {
+        secrets = true;
+        return;
+      }
       const stat = await fs.stat(p);
       if (stat.isDirectory()) {
         for (const name of await fs.readdir(p)) if (!SKIP_DIRS.has(name)) await visit(path.join(p, name));
@@ -157,7 +174,10 @@ const handlers: { [K in ToolName]: (root: string, input: z.infer<(typeof schemas
       });
     }
     await visit(start);
-    const found = matches.length ? matches.join("\n") : "(no matches)";
+    const found =
+      (matches.length ? matches.join("\n") : "(no matches)") +
+      (secrets ? "\n[not searched: .env files]" : "") +
+      (outside ? "\n[not searched: links that leave the project]" : "");
     if (!skipped.length) return found;
     const more = skipped.length > 10 ? ` and ${skipped.length - 10} more` : "";
     return `${found}\n[not searched, over ${MAX_SEARCH_BYTES} bytes: ${skipped.slice(0, 10).join(", ")}${more}]`;
@@ -230,14 +250,17 @@ export function runShell(
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
       if (group) untrackGroup(group);
-      const cut = output.length >= MAX_OUTPUT_CHARS ? "\n[output truncated]" : "";
+      const truncated = output.length >= MAX_OUTPUT_CHARS;
+      // Hidden before the output is cut, which could split a secret.
+      const shown = hideSecrets(root, output, truncated).slice(0, MAX_OUTPUT_CHARS);
+      const cut = truncated ? "\n[output truncated]" : "";
       const status = timedOut
         ? `killed after the ${COMMAND_TIMEOUT_MS / 1000} second timeout`
         : killedBy
           ? `killed by ${killedBy}`
           : `exit code ${code}`;
       resolve({
-        text: `${output.slice(0, MAX_OUTPUT_CHARS)}${cut}\n[${status}]`,
+        text: `${shown}${cut}\n[${status}]`,
         ok: !timedOut && !killedBy && code === 0,
       });
     });

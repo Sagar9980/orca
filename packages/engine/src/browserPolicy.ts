@@ -1,5 +1,4 @@
-import type { Decision, Policy } from "./policy.js";
-import { readOnlyCommand } from "./roster.js";
+import { readOnlyCommand, type Decision, type Policy } from "./policy.js";
 
 // The gate's rules for browser tools. Pure and synchronous like policy.ts: it judges an element from what the last
 // browser_read recorded, and browser.ts checks that the live element still matches before acting on it.
