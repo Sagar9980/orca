@@ -19,7 +19,7 @@ import { claudeEfforts, runClaudeCode, type ClaudeCodeEvent, type Effort } from 
 import { DEFAULT_MODEL } from "./models.js";
 import { runTeam, type AgentResult, type CheckResult, type Phase, type PlanQuestion } from "./orchestrator.js";
 import { decide, type Policy } from "./policy.js";
-import { readOnlyCommand, ROSTER, type Role } from "./roster.js";
+import { ROSTER, type Role } from "./roster.js";
 import { runShell } from "./tools.js";
 import { buildWorker, type ApprovalAnswer, type ApprovalRequest, type WorkerEvent } from "./worker.js";
 import { closeWorkspace, openFolder, openWorkspace, type Workspace } from "./workspace.js";
@@ -474,9 +474,9 @@ export function startRun(options: StartRunOptions): RunHandle {
             if (stopped) break;
             const command = criterion.command!;
             let decision = careful(decide)(ws.root, "run_command", { command });
-            // The commands come from the Planner's reply, so one that could change anything is the human's call.
-            if (decision.verdict === "allow" && !readOnlyCommand(command) && !approvedChecks.has(command))
-              decision = { verdict: "ask", reason: "a check from the plan" };
+            // The same rules as the agents' own commands. A check approved once isn't asked again in the fix loop.
+            if (decision.verdict === "ask" && approvedChecks.has(command))
+              decision = { verdict: "allow", reason: "approved by the human" };
             if (decision.verdict === "ask") {
               const id = `${runId}-check${++checkCount}`;
               const call = { id, name: "run_command", input: { command }, reason: decision.reason };

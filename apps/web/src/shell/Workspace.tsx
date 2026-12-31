@@ -261,14 +261,14 @@ export function Workspace({ project, run }: { project: Project; run: RunSummary 
                       {run.team ? "The team" : "A Builder agent"} will work live in your {project.name} folder on{" "}
                       <b>{run.branch}</b>, without a worktree. You'll see its changes as it makes them, and they're left
                       uncommitted for you to review. It edits files and runs commands on its own, asks you before
-                      installing packages, going online or reading .env files.
+                      installing new packages or going online, and never opens .env files.
                     </p>
                   ) : (
                     <p>
                       {run.team ? "The team" : "A Builder agent"} will work on {project.name} in a worktree on its own{" "}
                       <b>orca/run-*</b> branch, made from <b>{run.branch}</b>. Your folder isn't touched. It edits files
-                      and runs commands on its own, asks you before installing packages, going online or reading .env
-                      files.
+                      and runs commands on its own, asks you before installing new packages or going online, and never
+                      opens .env files.
                     </p>
                   )}
                   {changes > 0 && run.worktree !== false && (

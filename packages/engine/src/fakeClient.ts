@@ -11,12 +11,12 @@ interface FakeTurn {
 }
 
 /**
- * Looks around, asks to run a command (git stash still needs a yes; ordinary commands don't), creates a file, then
+ * Looks around, asks to run a command (curl needs a yes; ordinary commands don't), creates a file, then
  * finishes. Works on any project.
  */
 const DEMO_TURNS: FakeTurn[] = [
   { text: "I'll look at the project first.", tool: { name: "list_files", input: { path: "." } } },
-  { text: "Let me check for stashed work.", tool: { name: "run_command", input: { command: "git stash list" } } },
+  { text: "Let me check that curl is here.", tool: { name: "run_command", input: { command: "curl --version" } } },
   {
     text: "I'll add a small note so the run leaves a change to review.",
     tool: {
@@ -24,7 +24,7 @@ const DEMO_TURNS: FakeTurn[] = [
       input: { path: "ORCA_DEMO.md", old_string: "", new_string: "Written by Orca's fake model.\n" },
     },
   },
-  { text: "Done. I listed the files, checked git status and added ORCA_DEMO.md." },
+  { text: "Done. I listed the files, checked for curl and added ORCA_DEMO.md." },
 ];
 
 /** The team's scripts: a plan with one question, a quick test, and a review that passes. */
