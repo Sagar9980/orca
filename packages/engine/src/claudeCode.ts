@@ -1,5 +1,7 @@
 import {
+  createSdkMcpServer,
   query,
+  tool,
   type AccountInfo,
   type CanUseTool,
   type HookCallback,
@@ -10,8 +12,11 @@ import {
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { decide, SECRETS_FILE, touchesBrowserProfile, type Decision, type Policy } from "./policy.js";
+import { z } from "zod";
+import { decide, SECRETS_FILE, secretsFiles, touchesBrowserProfile, type Decision, type Policy } from "./policy.js";
 import { roleText } from "./roster.js";
+import { hideSecretsIn, SECRETS_PROMPT } from "./secrets.js";
+import { runShell } from "./tools.js";
 
 // A worker that runs the user's own Claude Code through the Claude Agent SDK, signed in with `claude auth login`.
 // Claude Code runs its own agent loop; Orca keeps the parts that are Orca's: every tool call passes Orca's policy
@@ -170,6 +175,29 @@ function describeLogin(account: AccountInfo, executable: string | null): ClaudeL
   };
 }
 
+/**
+ * Orca's own shell, given to Claude Code in place of Bash where a .env file may be. A hook can hide secrets in what
+ * Bash prints only when the command succeeds, and a program that crashes is the likeliest to print one.
+ */
+const ORCA_SHELL = "mcp__orca__run_command";
+
+/** Claude Code's own ways to run a command. */
+const CLAUDE_SHELLS = ["Bash", "BashOutput", "KillShell", "Monitor", "PowerShell"];
+
+function orcaShell(root: string, signal: AbortSignal) {
+  const run = tool(
+    "run_command",
+    "Run a shell command in the project root. 60 second timeout. Background processes are stopped when it ends.",
+    { command: z.string() },
+    async ({ command }) => {
+      const { text, ok } = await runShell(root, command, signal);
+      return { content: [{ type: "text" as const, text }], isError: !ok };
+    },
+    { alwaysLoad: true },
+  );
+  return createSdkMcpServer({ name: "orca", tools: [run] });
+}
+
 /** Orca's policy for Claude Code's tools. Paths must stay inside the project; the rest maps to `policy` (a role's). */
 export function decideClaudeTool(root: string, name: string, input: unknown, policy: Policy = decide): Decision {
   const args = (input ?? {}) as Record<string, unknown>;
@@ -180,10 +208,12 @@ export function decideClaudeTool(root: string, name: string, input: unknown, pol
 
   switch (name) {
     case "Read":
-      if (SECRETS_FILE.test(rel)) return { verdict: "ask", reason: "reads a secrets file" };
+      if (SECRETS_FILE.test(rel)) return { verdict: "deny", reason: "Denied: agents never touch .env files." };
+      return { verdict: "allow", reason: "reads only" };
+    case "Grep":
+      if (SECRETS_FILE.test(rel)) return { verdict: "deny", reason: "Denied: searches skip .env files." };
       return { verdict: "allow", reason: "reads only" };
     case "Glob":
-    case "Grep":
     case "LS":
     case "NotebookRead":
       return { verdict: "allow", reason: "reads only" };
@@ -195,21 +225,42 @@ export function decideClaudeTool(root: string, name: string, input: unknown, pol
       // Write replaces the whole file, so it counts as creating one.
       return policy(root, "edit_file", { path: rel, old_string: "" });
     case "Bash":
+      // A .env file added while the run goes on; until then this run had no need for Orca's shell.
+      if (secretsFiles(root).length)
+        return { verdict: "deny", reason: "Denied: the project now has a .env file. Finish and ask for a new run." };
+      return policy(root, "run_command", { command: args.command });
+    case ORCA_SHELL:
       return policy(root, "run_command", { command: args.command });
     case "BashOutput":
     case "KillShell":
     case "TodoWrite":
     case "Task":
     case "Agent":
+    case "TaskCreate":
+    case "TaskGet":
+    case "TaskList":
+    case "TaskUpdate":
+    case "TaskStop":
       return { verdict: "allow", reason: "manages its own work" };
-    case "WebFetch":
     case "WebSearch":
+      return { verdict: "allow", reason: "searches the web" };
+    // An address can carry project data out, and a page can carry instructions in.
+    case "WebFetch":
       return { verdict: "ask", reason: "goes to the internet" };
     default:
       return name.startsWith("mcp__")
         ? { verdict: "deny", reason: "Denied: no outside tools in Orca runs." }
         : { verdict: "ask", reason: `uses ${name}` };
   }
+}
+
+/**
+ * A Grep call that skips secrets files, which it would otherwise search without a yes unless git ignores them. Added
+ * last, since the last matching glob wins.
+ */
+export function withoutSecrets(input: unknown): Record<string, unknown> {
+  const args = (input ?? {}) as Record<string, unknown>;
+  return { ...args, glob: `${typeof args.glob === "string" ? `${args.glob} ` : ""}!.env*` };
 }
 
 /** The path relative to the project, after resolving symlinks; null when it leaves the project. */
@@ -272,6 +323,7 @@ ${
     : "This is the user's own folder and branch. Don't commit, switch branches or push: the user reviews your changes."
 }
 Some tool calls need a human's approval; if one is denied, adjust instead of retrying the same call.
+${SECRETS_PROMPT}
 End with one or two plain sentences on what you did, the way you'd tell a teammate. No headings, lists or recap.`;
 }
 
@@ -294,6 +346,10 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
   if (signal.aborted) return { ok: false, text: "Stopped.", turns: 0, estimatedUsd: 0 };
   const abort = new AbortController();
   signal.addEventListener("abort", () => abort.abort(), { once: true });
+  // The user's own folder may get a .env file at any time; a worktree never gets one from Orca.
+  const ownShell = !commits || secretsFiles(root).length > 0;
+  /** Orca's shell shows up in the run like any other command. */
+  const shownName = (name: string) => (name === ORCA_SHELL ? "run_command" : name);
   /** The gate's decision per tool call, so canUseTool asks with the same reason. */
   const decisions = new Map<string, Decision>();
 
@@ -310,13 +366,32 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
     }
     decisions.set(input.tool_use_id, decision);
     if (decision.verdict !== "ask") {
-      onEvent({ kind: "tool", name: input.tool_name, input: input.tool_input, ...decision } as ClaudeCodeEvent);
+      onEvent({
+        kind: "tool",
+        name: shownName(input.tool_name),
+        input: input.tool_input,
+        ...decision,
+      } as ClaudeCodeEvent);
     }
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: decision.verdict,
         permissionDecisionReason: decision.reason,
+        ...(input.tool_name === "Grep" && decision.verdict === "allow"
+          ? { updatedInput: withoutSecrets(input.tool_input) }
+          : {}),
+      },
+    };
+  };
+
+  // What the other tools return, such as a log file the program wrote.
+  const hide: HookCallback = async (input) => {
+    if (input.hook_event_name !== "PostToolUse" || !secretsFiles(root).length) return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PostToolUse",
+        updatedToolOutput: hideSecretsIn(root, input.tool_response),
       },
     };
   };
@@ -326,9 +401,9 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
     let allowed = decision.verdict === "allow";
     let reason = decision.reason;
     if (decision.verdict === "ask") {
-      allowed = await ask({ id: toolUseID, name, input, reason });
+      allowed = await ask({ id: toolUseID, name: shownName(name), input, reason });
       reason = allowed ? "approved by the human" : "Denied by the human.";
-      onEvent({ kind: "tool", name, input, verdict: allowed ? "allow" : "deny", reason });
+      onEvent({ kind: "tool", name: shownName(name), input, verdict: allowed ? "allow" : "deny", reason });
     }
     return allowed
       ? { behavior: "allow", updatedInput: input, toolUseID }
@@ -343,14 +418,18 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
       maxTurns,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
+      ...(ownShell ? { mcpServers: { orca: orcaShell(root, abort.signal) }, disallowedTools: CLAUDE_SHELLS } : {}),
       permissionMode: "default",
       systemPrompt: {
         type: "preset",
         preset: "claude_code",
-        append: orcaInstructions(commits) + roleText(instructions),
+        append:
+          orcaInstructions(commits) +
+          (ownShell ? `\nRun every shell command with ${ORCA_SHELL}; there is no Bash tool.` : "") +
+          roleText(instructions),
       },
       canUseTool,
-      hooks: { PreToolUse: [{ hooks: [gate] }] },
+      hooks: { PreToolUse: [{ hooks: [gate] }], PostToolUse: [{ hooks: [hide] }] },
     },
   });
 

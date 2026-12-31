@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { decideClaudeTool, runClaudeCode } from "../src/claudeCode.js";
+import { decideClaudeTool, runClaudeCode, withoutSecrets } from "../src/claudeCode.js";
 import { FIXTURE } from "./helpers.js";
 
 const at = (rel: string) => path.join(FIXTURE, rel);
@@ -38,16 +38,24 @@ describe("Claude Code gate", () => {
     expect(verdict("Edit", { file_path: at("src/cart.js") })).toBe("allow");
     expect(verdict("Edit", { file_path: at("package.json") })).toBe("allow");
     expect(verdict("Write", { file_path: at("src/new.js") })).toBe("allow");
-    expect(verdict("Read", { file_path: at(".env") })).toBe("ask");
+    expect(verdict("Read", { file_path: at(".env") })).toBe("deny");
   });
 
-  it("runs ordinary commands, asks for installs and the internet, and denies dangerous commands and outside tools", () => {
+  it("runs ordinary commands, asks for new packages and web pages, and denies dangerous commands and outside tools", () => {
     expect(verdict("Bash", { command: "npm test" })).toBe("allow");
     expect(verdict("Bash", { command: "npm install left-pad" })).toBe("ask");
     expect(verdict("Bash", { command: "git push origin main" })).toBe("deny");
     expect(verdict("WebFetch", { url: "https://example.com" })).toBe("ask");
+    expect(verdict("WebSearch", { query: "vitest mock timers" })).toBe("allow");
+    expect(verdict("TaskCreate", {})).toBe("allow");
     expect(verdict("mcp__github__create_issue", {})).toBe("deny");
     expect(verdict("SomethingNew", {})).toBe("ask");
+  });
+
+  it("keeps secrets files out of searches", () => {
+    expect(verdict("Grep", { pattern: "KEY", path: at(".env") })).toBe("deny");
+    expect(withoutSecrets({ pattern: "KEY" })).toEqual({ pattern: "KEY", glob: "!.env*" });
+    expect(withoutSecrets({ pattern: "KEY", glob: "*.{ts,js}" }).glob).toBe("*.{ts,js} !.env*");
   });
 
   it("denies a path that leaves the project through a symlink", () => {

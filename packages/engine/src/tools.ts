@@ -5,6 +5,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { PROFILE_FOLDER } from "./browserProfile.js";
 import { SECRETS_FILE } from "./policy.js";
+import { hideSecrets } from "./secrets.js";
 
 // The tools a worker can call. Every path is checked against the project folder after resolving symlinks, and
 // model input is validated here, since streamed tool input is not validated by the API.
@@ -76,9 +77,9 @@ export async function runTool(root: string, name: string, input: unknown): Promi
   try {
     const realRoot = await fs.realpath(root);
     const content = await handlers[name as ToolName](realRoot, parsed.data as never);
-    return { content: content, isError: false };
+    return { content: hideSecrets(realRoot, content), isError: false };
   } catch (err) {
-    return { content: err instanceof Error ? err.message : String(err), isError: true };
+    return { content: hideSecrets(root, err instanceof Error ? err.message : String(err)), isError: true };
   }
 }
 
@@ -249,14 +250,17 @@ export function runShell(
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
       if (group) untrackGroup(group);
-      const cut = output.length >= MAX_OUTPUT_CHARS ? "\n[output truncated]" : "";
+      const truncated = output.length >= MAX_OUTPUT_CHARS;
+      // Hidden before the output is cut, which could split a secret.
+      const shown = hideSecrets(root, output, truncated).slice(0, MAX_OUTPUT_CHARS);
+      const cut = truncated ? "\n[output truncated]" : "";
       const status = timedOut
         ? `killed after the ${COMMAND_TIMEOUT_MS / 1000} second timeout`
         : killedBy
           ? `killed by ${killedBy}`
           : `exit code ${code}`;
       resolve({
-        text: `${output.slice(0, MAX_OUTPUT_CHARS)}${cut}\n[${status}]`,
+        text: `${shown}${cut}\n[${status}]`,
         ok: !timedOut && !killedBy && code === 0,
       });
     });
