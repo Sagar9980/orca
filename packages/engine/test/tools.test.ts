@@ -83,6 +83,41 @@ describe("tools", () => {
     expect(content.length).toBeLessThan(600);
   });
 
+  it("never searches secrets files, by name or through a link", async () => {
+    const dir = path.join(root, "secrets");
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir, ".env"), "TOKEN=hidden\n");
+    await fs.writeFile(path.join(dir, ".env.example"), "TOKEN=\n");
+    await fs.symlink(path.join(dir, ".env"), path.join(dir, "settings.txt"));
+    expect((await run("search", { pattern: "TOKEN", path: "secrets" })).content).toBe(
+      "secrets/.env.example:1: TOKEN=\n[not searched: .env files]",
+    );
+    for (const file of [".env", "settings.txt"])
+      expect((await run("search", { pattern: "TOKEN", path: `secrets/${file}` })).content).not.toContain("hidden");
+  });
+
+  it("doesn't follow links out of the project, and passes over broken ones", async () => {
+    const outside = await fs.mkdtemp(path.join(os.tmpdir(), "orca-outside-"));
+    try {
+      await fs.writeFile(path.join(outside, "notes.txt"), "needle outside\n");
+      const dir = path.join(root, "links");
+      await fs.mkdir(path.join(dir, "real"), { recursive: true });
+      await fs.writeFile(path.join(dir, "real/a.txt"), "needle\n");
+      await fs.symlink(outside, path.join(dir, "folder"));
+      await fs.symlink(path.join(outside, "notes.txt"), path.join(dir, "file.txt"));
+      await fs.symlink(path.join(dir, "gone"), path.join(dir, "broken"));
+      await fs.symlink(path.join(dir, "real"), path.join(dir, "within"));
+      const { content } = await run("search", { pattern: "needle", path: "links" });
+      expect(content.split("\n").sort()).toEqual([
+        "[not searched: links that leave the project]",
+        "links/real/a.txt:1: needle",
+        "links/within/a.txt:1: needle",
+      ]);
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true });
+    }
+  });
+
   it("says which files were too large to search", async () => {
     await fs.writeFile(path.join(root, "huge.log"), "x".repeat(10_000_001));
     expect((await run("search", { pattern: "needle", path: "huge.log" })).content).toBe(
