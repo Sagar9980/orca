@@ -5,7 +5,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { PROFILE_FOLDER } from "./browserProfile.js";
 import { SECRETS_FILE } from "./policy.js";
-import { hideSecrets } from "./secrets.js";
+import { allSecretsFiles, hideSecrets, secretHider } from "./secrets.js";
 
 // The tools a worker can call. Every path is checked against the project folder after resolving symlinks, and
 // model input is validated here, since streamed tool input is not validated by the API.
@@ -103,7 +103,9 @@ const handlers: { [K in ToolName]: (root: string, input: z.infer<(typeof schemas
 
   async read_file(root, { path: rel, offset = 1, limit = DEFAULT_READ_LINES }) {
     const file = await insideRoot(root, rel);
-    const buf = await fs.readFile(file);
+    // Secrets are hidden in the whole file first: a part could start or end inside one.
+    const raw = await fs.readFile(file);
+    const buf = allSecretsFiles(root).length ? Buffer.from(hideSecrets(root, raw.toString("utf8"))) : raw;
     // Line breaks are found in the bytes, and only the lines asked for are decoded, so a huge log or data file costs
     // a scan rather than one giant string.
     const breaks: number[] = [];
@@ -140,6 +142,7 @@ const handlers: { [K in ToolName]: (root: string, input: z.infer<(typeof schemas
     const matches: string[] = [];
     const skipped: string[] = [];
     const realRoot = await fs.realpath(root);
+    const hide = secretHider(root);
     let secrets = false;
     let outside = false;
     async function visit(p: string) {
@@ -165,7 +168,8 @@ const handlers: { [K in ToolName]: (root: string, input: z.infer<(typeof schemas
         skipped.push(path.relative(root, p));
         return;
       }
-      const text = await fs.readFile(p, "utf8");
+      // Searched with its secrets hidden, or a pattern could test what one looks like, and a cut could split one.
+      const text = hide(await fs.readFile(p, "utf8"));
       if (text.includes("\0")) return; // Binary, such as an image.
       text.split("\n").forEach((line, i) => {
         if (matches.length >= MAX_SEARCH_MATCHES) return;

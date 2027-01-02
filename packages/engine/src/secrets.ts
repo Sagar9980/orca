@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { parseEnv } from "node:util";
 import { secretsFiles } from "./policy.js";
 
 // Agents may run a program that uses the project's .env files, but never see what is in them. The gate (policy.ts)
@@ -15,37 +16,51 @@ Never ask for the values themselves.`;
 /** A name that marks its value as secret, however short that is. */
 const SECRET_NAME = /key|secret|token|pass|pwd|credential|auth|private|salt/i;
 
-/** Settings rather than secrets. Hiding these would garble ordinary output. */
-const PLAIN_VALUE = /^(true|false|null|none|\d+|development|production|staging|localhost(:\d+)?|https?:\/\/[^@?\s]*)$/i;
+/** Settings rather than secrets. Hiding these would garble ordinary output. Other addresses may hold a token. */
+const PLAIN_VALUE =
+  /^(true|false|null|none|\d+|development|production|staging|(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/?)$/i;
 
-/** The values in a .env file, read the way dotenv does: optional `export`, quotes, comments, several lines in quotes. */
+/** Left out of `allSecretsFiles`: other people's packages and git's own data, too large to walk for each result. */
+const NOT_OURS = new Set(["node_modules", ".git"]);
+
+/** Every secrets file in the project, however deep and in build output too. Links to folders aren't followed. */
+export const allSecretsFiles = (root: string) => secretsFiles(root, Infinity, NOT_OURS);
+
+/**
+ * The values in a .env file, read the way the common loaders do: optional `export`, quotes, several lines in quotes.
+ * They differ on `KEY=abc#def`, where Node stops at the # and others don't, so both readings count.
+ */
 function valuesIn(text: string): string[] {
   const values: string[] = [];
-  const line =
-    /^\s*(?:export\s+)?([\w.-]+)\s*[=:][ \t]*("(?:\\[\s\S]|[^"\\])*"|'[^']*'|`[^`]*`|[^\n]*?)[ \t]*(?:[ \t]#.*)?$/gm;
-  for (const [, name, raw] of text.replace(/\r\n?/g, "\n").matchAll(line)) {
-    const quoted = /^(["'`])([\s\S]*)\1$/.exec(raw!);
-    const value = quoted ? quoted[2]! : raw!;
-    const named = SECRET_NAME.test(name!);
+  const add = (name: string, value: string) => {
+    const named = SECRET_NAME.test(name);
     if (
       value.length < (named ? 4 : 8) ||
       (!named && PLAIN_VALUE.test(value)) ||
       /^(true|false|null|none)$/i.test(value)
     )
-      continue;
+      return;
     values.push(value);
-    if (quoted?.[1] === '"') values.push(value.replace(/\\n/g, "\n").replace(/\\(["\\])/g, "$1"));
     // The password in postgres://user:password@host is a secret by itself.
     const password = /^[a-z][\w+.-]*:\/\/[^/\s:@]*:([^/\s@]+)@/i.exec(value)?.[1];
     if (password && password.length >= 4) values.push(password);
+  };
+  const line =
+    /^\s*(?:export\s+)?([\w.-]+)\s*[=:][ \t]*("(?:\\[\s\S]|[^"\\])*"|'[^']*'|`[^`]*`|[^\n]*?)([ \t]*#.*)?[ \t]*$/gm;
+  for (const [, name, raw, comment = ""] of text.replace(/\r\n?/g, "\n").matchAll(line)) {
+    const quoted = /^(["'`])([\s\S]*)\1$/.exec(raw!);
+    add(name!, quoted ? quoted[2]! : raw!);
+    if (quoted?.[1] === '"') add(name!, quoted[2]!.replace(/\\n/g, "\n").replace(/\\(["\\])/g, "$1"));
+    if (!quoted && comment.startsWith("#")) add(name!, (raw! + comment).replace(/[ \t]+#.*$/, "").trim());
   }
+  for (const [name, value] of Object.entries(parseEnv(text))) add(name, value ?? "");
   return values;
 }
 
 /** Every text that would give a secret away, longest first so a value inside another doesn't leave the rest behind. */
 function secretTexts(root: string): string[] {
   const texts = new Set<string>();
-  for (const file of secretsFiles(root)) {
+  for (const file of allSecretsFiles(root)) {
     // A file that can't be read here can't be hidden either, but the agent's commands run as the same user.
     let text: string;
     try {
@@ -70,14 +85,23 @@ function secretTexts(root: string): string[] {
   return [...texts].sort((a, b) => b.length - a.length);
 }
 
+/** Replaces each secret, keeping the line breaks of a long one so line numbers stay right. */
+const replaceAll = (text: string, secrets: string[]) =>
+  secrets.reduce((out, s) => out.replaceAll(s, () => HIDDEN + "\n".repeat(s.split("\n").length - 1)), text);
+
+/** Hides secrets in many texts, reading the .env files only once. */
+export function secretHider(root: string): (text: string) => string {
+  const secrets = secretTexts(root);
+  return (text) => replaceAll(text, secrets);
+}
+
 /**
  * Hides the project's .env values in a text on its way to the model, the run's history or the screen. `cut` says the
  * text was cut off at the end, where the start of a secret may be left.
  */
 export function hideSecrets(root: string, text: string, cut = false): string {
   const secrets = secretTexts(root);
-  let out = text;
-  for (const secret of secrets) out = out.replaceAll(secret, HIDDEN);
+  const out = replaceAll(text, secrets);
   if (cut)
     for (const secret of secrets)
       for (let n = secret.length - 1; n >= 4; n--)
@@ -87,9 +111,13 @@ export function hideSecrets(root: string, text: string, cut = false): string {
 
 /** The same for every text inside a tool's result, keeping its shape. */
 export function hideSecretsIn<T>(root: string, value: T): T {
-  if (typeof value === "string") return hideSecrets(root, value) as T;
-  if (Array.isArray(value)) return value.map((item) => hideSecretsIn(root, item)) as T;
-  if (value && typeof value === "object")
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, hideSecretsIn(root, item)])) as T;
-  return value;
+  const hide = secretHider(root);
+  const walk = (item: unknown): unknown => {
+    if (typeof item === "string") return hide(item);
+    if (Array.isArray(item)) return item.map(walk);
+    if (item && typeof item === "object")
+      return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]));
+    return item;
+  };
+  return walk(value) as T;
 }

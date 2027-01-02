@@ -46,6 +46,42 @@ describe("secrets", () => {
     expect(hideSecrets(root, text)).toBe(text);
   });
 
+  it("reads addresses, comments and files anywhere in the project", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "orca-hide-more-"));
+    const env = async (folder: string, text: string) => {
+      await fs.mkdir(path.join(dir, folder), { recursive: true });
+      await fs.writeFile(path.join(dir, folder, ".env"), text);
+    };
+    try {
+      await env(
+        ".",
+        `HOOK=https://hooks.test/T0/canary1\nA_KEY=canary2#note\nB_KEY="canary3"#note\nC_KEY='can#ary4' # note\n`,
+      );
+      await env("a/b/c/d/e/f", "D_KEY=canary5\n");
+      await env("dist", "E_KEY=canary6\n");
+      const hide = (text: string) => hideSecrets(dir, text);
+      for (const secret of ["https://hooks.test/T0/canary1", "canary2", "canary3", "can#ary4", "canary5", "canary6"])
+        expect(hide(`is ${secret}!`), secret).toBe("is [hidden]!");
+      expect(hide("canary2#note")).toBe("[hidden]");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("hides them before a file is cut or searched, and keeps its line numbers", async () => {
+    const secret = "sk-canary-123456";
+    await fs.writeFile(path.join(root, "one-line.txt"), "x".repeat(99_990) + secret);
+    expect((await runTool(root, "read_file", { path: "one-line.txt" })).content).not.toContain("sk-c");
+
+    await fs.writeFile(path.join(root, "min.js"), `${"x".repeat(490)}${secret}${"y".repeat(400)}`);
+    expect((await runTool(root, "search", { pattern: "x", path: "min.js" })).content).not.toContain("sk-c");
+    expect((await runTool(root, "search", { pattern: "sk-canary-1", path: "min.js" })).content).toBe("(no matches)");
+
+    const key = "-----BEGIN KEY-----\nMIIEcanarycanarycanary\n-----END KEY-----";
+    await fs.writeFile(path.join(root, "key.txt"), `${key}\nneedle\n`);
+    expect((await runTool(root, "search", { pattern: "needle", path: "key.txt" })).content).toBe("key.txt:4: needle");
+  });
+
   it("hides the start of a secret where the text was cut", () => {
     expect(hideSecrets(root, "key sk-canary-1", true)).toBe("key [hidden]");
   });
