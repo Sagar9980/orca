@@ -202,7 +202,8 @@ function orcaShell(root: string, signal: AbortSignal) {
 export function decideClaudeTool(root: string, name: string, input: unknown, policy: Policy = decide): Decision {
   const args = (input ?? {}) as Record<string, unknown>;
   if (touchesBrowserProfile(input)) return { verdict: "deny", reason: "Denied: that is Orca's browser profile." };
-  const target = typeof args.file_path === "string" ? args.file_path : typeof args.path === "string" ? args.path : "";
+  // Each tool has its own name for the path.
+  const target = [args.file_path, args.notebook_path, args.path].find((p) => typeof p === "string") ?? "";
   const rel = target ? insideProject(root, target) : ".";
   if (rel === null) return { verdict: "deny", reason: `Denied: ${target} is outside the project.` };
   // By the name asked for as well: a .env that links to another file resolves to that file's name.

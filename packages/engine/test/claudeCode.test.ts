@@ -58,6 +58,14 @@ describe("Claude Code gate", () => {
     expect(withoutSecrets({ pattern: "KEY", glob: "*.{ts,js}" }).glob).toBe("*.{ts,js} !.env*");
   });
 
+  it("checks a notebook's path like any other", () => {
+    const edit = (notebook_path: string) =>
+      decideClaudeTool(FIXTURE, "NotebookEdit", { notebook_path, new_source: "x" }).verdict;
+    expect(edit(path.join(FIXTURE, "src/a.ipynb"))).toBe("allow");
+    expect(edit("/etc/a.ipynb")).toBe("deny");
+    expect(edit(path.join(FIXTURE, ".env"))).toBe("deny");
+  });
+
   it("denies a .env that links to another project file", () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orca-env-link-")));
     try {
