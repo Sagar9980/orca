@@ -58,6 +58,19 @@ describe("Claude Code gate", () => {
     expect(withoutSecrets({ pattern: "KEY", glob: "*.{ts,js}" }).glob).toBe("*.{ts,js} !.env*");
   });
 
+  it("denies a .env that links to another project file", () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orca-env-link-")));
+    try {
+      fs.writeFileSync(path.join(root, "settings"), "KEY=secret\n");
+      fs.symlinkSync(path.join(root, "settings"), path.join(root, ".env"));
+      for (const name of ["Read", "Edit", "Write"])
+        expect(decideClaudeTool(root, name, { file_path: path.join(root, ".env") }).verdict, name).toBe("deny");
+      expect(decideClaudeTool(root, "Grep", { pattern: "x", path: path.join(root, ".env") }).verdict).toBe("deny");
+    } finally {
+      fs.rmSync(root, { recursive: true });
+    }
+  });
+
   it("denies a path that leaves the project through a symlink", () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "orca-outside-"));
     const link = at("escape-link");

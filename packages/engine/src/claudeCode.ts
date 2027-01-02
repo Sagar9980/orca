@@ -13,9 +13,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { decide, SECRETS_FILE, secretsFiles, touchesBrowserProfile, type Decision, type Policy } from "./policy.js";
+import { decide, SECRETS_FILE, touchesBrowserProfile, type Decision, type Policy } from "./policy.js";
 import { roleText } from "./roster.js";
-import { hideSecretsIn, SECRETS_PROMPT } from "./secrets.js";
+import { allSecretsFiles, hideSecretsIn, SECRETS_PROMPT } from "./secrets.js";
 import { runShell } from "./tools.js";
 
 // A worker that runs the user's own Claude Code through the Claude Agent SDK, signed in with `claude auth login`.
@@ -205,14 +205,16 @@ export function decideClaudeTool(root: string, name: string, input: unknown, pol
   const target = typeof args.file_path === "string" ? args.file_path : typeof args.path === "string" ? args.path : "";
   const rel = target ? insideProject(root, target) : ".";
   if (rel === null) return { verdict: "deny", reason: `Denied: ${target} is outside the project.` };
+  // By the name asked for as well: a .env that links to another file resolves to that file's name.
+  if (SECRETS_FILE.test(target) || SECRETS_FILE.test(rel))
+    return {
+      verdict: "deny",
+      reason: name === "Grep" ? "Denied: searches skip .env files." : "Denied: agents never touch .env files.",
+    };
 
   switch (name) {
     case "Read":
-      if (SECRETS_FILE.test(rel)) return { verdict: "deny", reason: "Denied: agents never touch .env files." };
-      return { verdict: "allow", reason: "reads only" };
     case "Grep":
-      if (SECRETS_FILE.test(rel)) return { verdict: "deny", reason: "Denied: searches skip .env files." };
-      return { verdict: "allow", reason: "reads only" };
     case "Glob":
     case "LS":
     case "NotebookRead":
@@ -226,7 +228,7 @@ export function decideClaudeTool(root: string, name: string, input: unknown, pol
       return policy(root, "edit_file", { path: rel, old_string: "" });
     case "Bash":
       // A .env file added while the run goes on; until then this run had no need for Orca's shell.
-      if (secretsFiles(root).length)
+      if (allSecretsFiles(root).length)
         return { verdict: "deny", reason: "Denied: the project now has a .env file. Finish and ask for a new run." };
       return policy(root, "run_command", { command: args.command });
     case ORCA_SHELL:
@@ -347,7 +349,7 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
   const abort = new AbortController();
   signal.addEventListener("abort", () => abort.abort(), { once: true });
   // The user's own folder may get a .env file at any time; a worktree never gets one from Orca.
-  const ownShell = !commits || secretsFiles(root).length > 0;
+  const ownShell = !commits || allSecretsFiles(root).length > 0;
   /** Orca's shell shows up in the run like any other command. */
   const shownName = (name: string) => (name === ORCA_SHELL ? "run_command" : name);
   /** The gate's decision per tool call, so canUseTool asks with the same reason. */
@@ -387,7 +389,7 @@ export async function runClaudeCode(options: ClaudeCodeWorkerOptions): Promise<C
 
   // What the other tools return, such as a log file the program wrote.
   const hide: HookCallback = async (input) => {
-    if (input.hook_event_name !== "PostToolUse" || !secretsFiles(root).length) return {};
+    if (input.hook_event_name !== "PostToolUse" || !allSecretsFiles(root).length) return {};
     return {
       hookSpecificOutput: {
         hookEventName: "PostToolUse",
