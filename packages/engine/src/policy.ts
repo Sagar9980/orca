@@ -16,10 +16,11 @@ export interface Decision {
  * Local secrets files (.env, .env.local, ...). Agents never read, change or name one, not even with a yes. Example and
  * template files are fine.
  */
-export const SECRETS_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$)[^/]+)?$/;
+export const SECRETS_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$)[^/]+)?$/i;
 
 /** The same files named in a command, also with quotes or escapes inside the name (`.e'nv'`). */
-const SECRETS_IN_COMMAND = /(^|[\s'"=/:@])\.['"\\]*e['"\\]*n['"\\]*v(?!\.(example|sample|template)\b)(\.\w+)?\b/;
+const SECRETS_IN_COMMAND =
+  /(^|[\s'"=/:@{(,<>;&|])\.['"\\]*e['"\\]*n['"\\]*v(?!\.(example|sample|template)\b)(\.\w+)?\b/i;
 
 /** Hands a secrets file to a program (`node --env-file=.env server.js`) without showing it. That asks. */
 const ENV_FILE_FLAG = /(\b(?:node|tsx|bun|deno)\b[^;&|\n]*?[ \t]--env-file(?:-if-exists)?[ \t=])[^\s;&|]+/g;
@@ -40,6 +41,9 @@ const DENIED_COMMANDS: [RegExp, string][] = [
   [/:\(\)\s*\{/, "fork bomb"],
   [/\bchmod\s+(-R\s+)?[0-7]*7{2}\b/, "makes files world-writable"],
   [/(^|[\s'"=])(~|\$HOME)(\/|\s|$)|\.\.\//, "reaches outside the project"],
+  // `..` at the end of a path, and `cd` with no folder or with `-`, which goes home or back. Not ranges (v1..v2).
+  [/(^|[\s'"=/:(])\.\.(?=$|[\s'";|&)])/, "reaches outside the project"],
+  [/(^|[;&|({\n]|\b(do|then|else)\b)\s*cd(\s+-\w*)*\s*(?=$|[;&|)}\n])/, "reaches outside the project"],
 ];
 
 /**
@@ -66,14 +70,16 @@ const ASK_COMMANDS: [RegExp, string][] = [
 const COMMAND_START = String.raw`(?<=^|[;&|(\n])[ \t]*(?:(?:until|while|if|!)[ \t]+)*`;
 const COMMAND_END = String.raw`(?:[ \t]+(?:\d?>&\d|\d?>[ \t]*\/dev\/null))*[ \t]*(?=$|[;|)\n]|&(?!>))`;
 const LOCAL_URL = String.raw`["']?(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?][^\s'"$\x60\\|;&()<>]*)?["']?`;
-const QUOTED = String.raw`(?:'[^']*'|"(?:[^"$\x60\\]|\\")*")`;
+/** Text given to curl. Starting with @ it names a file to send, and %output in a format names one to write. */
+const TEXT = String.raw`(?:'(?!@)[^']*'|"(?!@)(?:[^"$\x60\\]|\\")*")`;
+const FORMAT = String.raw`(?:'(?!@)(?:(?!%output)[^'])*'|"(?!@)(?:(?!%output)[^"$\x60\\]|\\")*")`;
 const [LISTED_INSTALL, ...HARMLESS_COMMANDS] = [
   // Installs what package.json and the lockfile already list. Naming a new package still asks.
   String.raw`(?:npm|pnpm|yarn|bun)[ \t]+(?:install|i|ci)(?:[ \t]+--(?:frozen-lockfile|immutable|prefer-offline|offline|no-audit|no-fund|silent|ignore-scripts))*`,
   // Requests to a server on this computer, such as the project's own dev server. No -L: a redirect could leave it.
-  String.raw`curl(?:[ \t]+(?:-[sSfiIv]+|--silent|--fail|--show-error|--include|--head|(?:-m|--max-time)[ \t]+\d+|(?:-X|--request)[ \t]+[A-Z]+|(?:-H|--header|-d|--data|-w)[ \t]+${QUOTED}|-o[ \t]+\/dev\/null|${LOCAL_URL}))+`,
+  String.raw`curl(?:[ \t]+(?:-[sSfiIv]+|--silent|--fail|--show-error|--include|--head|(?:-m|--max-time)[ \t]+\d+|(?:-X|--request)[ \t]+[A-Z]+|(?:-H|--header|-d|--data)[ \t]+${TEXT}|-w[ \t]+${FORMAT}|-o[ \t]+\/dev\/null|${LOCAL_URL}))+`,
   // Git commands that only list, and fetching from the project's own remote.
-  String.raw`git[ \t]+(?:stash[ \t]+list|stash[ \t]+show(?:[ \t]+-p)?|worktree[ \t]+list|tag(?:[ \t]+(?:-l|--list))?|remote(?:[ \t]+-v)?|remote[ \t]+get-url[ \t]+origin|fetch(?:[ \t]+(?:origin|--all|--prune|--tags))*)`,
+  String.raw`git[ \t]+(?:stash[ \t]+list|stash[ \t]+show|worktree[ \t]+list|tag(?:[ \t]+(?:-l|--list))?|remote(?:[ \t]+-v)?|remote[ \t]+get-url[ \t]+origin|fetch(?:[ \t]+(?:origin|--all|--prune|--tags))*)`,
 ].map((command) => new RegExp(COMMAND_START + command + COMMAND_END, "g"));
 
 /** Commands that only read. Anything else, or any output redirect, is denied to a read-only role. */
@@ -108,15 +114,109 @@ export function readOnlyCommand(command: string): boolean {
 const PROJECT_CHECK =
   /^(CI=\w+\s+)?((npm|pnpm|yarn|bun)(\s+(--filter|-F|--prefix|-C|--workspace|-w)[\s=][\w@./*-]+)*(\s+run)?\s+(test|tests|lint|typecheck|type-check|check|build|format|start|dev|serve|preview)(:[\w-]+)*|((npx|(pnpm|yarn|bun)(\s+exec)?)\s+)?(vitest|jest|tsc|eslint|prettier|biome|mocha|playwright\s+test)|node\s+--test|(python3?\s+-m\s+)?(pytest|mypy)|ruff|go\s+(test|vet|build)|cargo\s+(test|check|build|clippy|fmt)|make\s+(test|lint|check|build)|cd|mkdir|touch)(?=\s|$)/;
 
-/** Searches that open files nobody named, which could include a secrets file. */
+/** Searches that open files nobody named, which could include a secrets file. Long options may be shortened. */
 const SEARCHES_EVERYTHING =
-  /\bgrep\b[^|;&\n]*\s(-[a-zA-Z]*[rRd]|--(dereference-)?recursive|--directories|--no-index|--untracked)|\brg\b[^|;&\n]*\s(-[a-zA-Z]*[u.]|--hidden|--no-ignore|--unrestricted)|\bdiff\b[^|;&\n]*\s(-[a-zA-Z]*r|--recursive|--no-index)/;
+  /\bgrep\b[^|;&\n]*\s(-[a-zA-Z]*[rRd]|--(rec|de|di|no-i|unt)[\w-]*)|\brg\b[^|;&\n]*\s(-[a-zA-Z]*[uLg.]|--hidden|--no-ignore|--unrestricted|--follow|--i?glob)|\bdiff\b[^|;&\n]*\s(-[a-zA-Z]*r|--rec[\w-]*|--no-i[\w-]*)/;
 
 /** Replaces each small command with `true`, so the rules see only the rest. */
 const without = (command: string, small: RegExp[]) => small.reduce((left, re) => left.replace(re, "true"), command);
 
-/** Whether a command is fine to run in a project that holds a secrets file. */
-function safeNearSecrets(command: string): boolean {
+/** Commands that show only names, sizes or their own words, never what is in a file. */
+const NAMES_ONLY = new Set(["ls", "stat", "echo", "pwd", "true", "test"]);
+
+/** Git options that can't bring up a file's contents, old versions included. */
+const GIT_LOG_OPTION =
+  /^(-\d+|-n\d*|--oneline|--stat|--shortstat|--name-only|--name-status|--graph|--all|--decorate(=\w+)?|--no-merges|--reverse|--follow|--(format|pretty|since|until|author|grep|max-count)=.*|--)$/;
+const GIT_SUMMARY_OPTION = /^(--stat|--shortstat|--name-only|--name-status|--cached|--staged|--oneline|--)$/;
+const GIT_DIFF_OPTION = /^(-w|-b|-U\d+|--color(=\w+)?|--no-color|--word-diff|--)$/;
+
+/** Splits a command into words the way the shell does. `bare` is the part outside quotes, where globs expand. */
+function shellWords(part: string): { text: string; bare: string }[] {
+  return (part.match(/(?:[^\s'"]|'[^']*'|"[^"]*")+/g) ?? []).map((word) => ({
+    text: word.replace(/['"]/g, ""),
+    bare: word.replace(/'[^']*'|"[^"]*"/g, ""),
+  }));
+}
+
+/**
+ * Whether git tracks a secrets file, so a plain `git diff` could show one; an ignored file never is. Read from the
+ * index, which lists every tracked path. Anything it can't make sense of counts as yes.
+ */
+function tracksSecrets(dir: string): boolean {
+  let top = dir;
+  while (!fs.existsSync(path.join(top, ".git"))) {
+    if (path.dirname(top) === top) return false;
+    top = path.dirname(top);
+  }
+  try {
+    let git = path.join(top, ".git");
+    // In a worktree .git is a file that says where its data is.
+    if (fs.statSync(git).isFile())
+      git = path.resolve(
+        top,
+        fs
+          .readFileSync(git, "utf8")
+          .replace(/^gitdir:\s*/, "")
+          .trim(),
+      );
+    const file = path.join(git, "index");
+    if (!fs.existsSync(file)) return false;
+    const index = fs.readFileSync(file);
+    // Version 4 shortens paths, and a split index ("link") keeps most of them in another file.
+    if (index.readUInt32BE(4) > 3 || index.includes("link\0")) return true;
+    return /(?<![\w-])\.env(?!\.(example|sample|template)\0)(\.[^\0/]*)?\0/i.test(index.toString("latin1"));
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Whether a command that reads shows no secrets file: each file must be named in full and really be another file. A
+ * name that doesn't exist (a search pattern, a number) reads nothing. `dirs` are the folders it may be running in.
+ */
+function readsNoSecrets(root: string, secrets: ReadonlySet<string>, dirs: string[], part: string): boolean {
+  const [command, ...args] = shellWords(part);
+  const exists = (text: string) => dirs.some((dir) => text !== "" && fs.existsSync(path.resolve(dir, text)));
+  const options = args.filter((a) => a.text.startsWith("-")).map((a) => a.text);
+  if (NAMES_ONLY.has(command!.text)) return true;
+  if (command!.text === "git") {
+    const [sub, ...rest] = args.map((a) => a.text);
+    const words = rest.filter((a) => !a.startsWith("-"));
+    const summary = options.some((o) => /^--(stat|shortstat|name-only|name-status)$/.test(o));
+    if (sub === "status") return !options.some((o) => /^-\w*v|^--verb/.test(o));
+    if (sub === "ls-files" || sub === "rev-parse" || sub === "merge-base") return true;
+    if (sub === "log") return options.every((o) => GIT_LOG_OPTION.test(o));
+    if ((sub === "diff" || sub === "show") && summary) return options.every((o) => GIT_SUMMARY_OPTION.test(o));
+    // Against a commit, a diff could show a secrets file that was tracked once.
+    if (sub === "diff")
+      return options.every((o) => GIT_DIFF_OPTION.test(o)) && words.every(exists) && !dirs.some(tracksSecrets);
+    return false;
+  }
+  return args.every(({ text, bare }) => {
+    if (/[*?[]/.test(bare)) return false;
+    // An option may carry a file too: `--file=x`, `-fx`, `-nfx`.
+    const names = !text.startsWith("-")
+      ? [text]
+      : text.startsWith("--")
+        ? [text.slice(text.indexOf("=") + 1)]
+        : [...text].map((_, i) => text.slice(i + 1));
+    return names.filter(Boolean).every((name) =>
+      dirs.every((dir) => {
+        const full = path.resolve(dir, name);
+        if (!fs.existsSync(full)) return true;
+        const real = fs.realpathSync(full);
+        if (!isInside(root, real) || SECRETS_FILE.test(real) || secrets.has(real)) return false;
+        // `diff` compares everything in two folders.
+        return command!.text !== "diff" || !fs.statSync(real).isDirectory();
+      }),
+    );
+  });
+}
+
+const isInside = (root: string, real: string) => real === root || real.startsWith(root + path.sep);
+
+/** Whether a command is fine to run in a project that holds these secrets files. */
+function safeNearSecrets(root: string, files: string[], command: string): boolean {
   // Not installs: a package's install script could read the file.
   const rest = without(command, HARMLESS_COMMANDS)
     .replace(/\d?>&\d|\d?>\s*\/dev\/null/g, "")
@@ -125,17 +225,38 @@ function safeNearSecrets(command: string): boolean {
   if (/[$`\\{}<>]/.test(rest) || SEARCHES_EVERYTHING.test(rest)) return false;
   const plain = rest.replace(/['"]/g, "");
   if (SECRETS_IN_COMMAND.test(plain) || /(^|[\s=/:])\.[^\s/]*[*?[]/.test(plain)) return false;
+  const realRoot = fs.realpathSync(root);
+  const secrets = new Set(files.flatMap((file) => realPath(file) ?? []));
+  // Every folder a `cd` went to so far, since whether it took effect depends on how the commands are joined.
+  const dirs = [realRoot];
   return rest
     .split(/&&|\|\||[|;&\n]/)
     .map((part) => part.trim())
-    .every((part) => part === "" || PROJECT_CHECK.test(part) || readOnlyCommand(part));
+    .every((part) => {
+      if (part === "") return true;
+      if (/^cd\s/.test(part)) {
+        const to = shellWords(part)[1]!.text;
+        const reached = dirs.flatMap((dir) => realPath(path.resolve(dir, to)) ?? []);
+        dirs.push(...reached);
+        return reached.length > 0 && reached.every((dir) => isInside(realRoot, dir) && fs.statSync(dir).isDirectory());
+      }
+      return PROJECT_CHECK.test(part) || (readOnlyCommand(part) && readsNoSecrets(realRoot, secrets, dirs, part));
+    });
+}
+
+function realPath(file: string): string | null {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return null;
+  }
 }
 
 /** Folders never searched for secrets files: installed packages, build output and git's own data. */
 const SKIP_DIRS = new Set(["node_modules", ".git", ".venv", "venv", "vendor", "dist"]);
 
-/** The project's secrets files, links to one included. Looks a few folders deep to stay quick. */
-export function secretsFiles(dir: string, depth = 4): string[] {
+/** The project's secrets files, links to one included. Looks a few folders deep to stay quick; secrets.ts looks further. */
+export function secretsFiles(dir: string, depth = 4, skip: ReadonlySet<string> = SKIP_DIRS): string[] {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -145,7 +266,7 @@ export function secretsFiles(dir: string, depth = 4): string[] {
   return entries.flatMap((e) => {
     const full = path.join(dir, e.name);
     if (!e.isDirectory()) return SECRETS_FILE.test(e.name) ? [full] : [];
-    return depth > 0 && !SKIP_DIRS.has(e.name) ? secretsFiles(full, depth - 1) : [];
+    return depth > 0 && !skip.has(e.name) ? secretsFiles(full, depth - 1, skip) : [];
   });
 }
 
@@ -181,12 +302,7 @@ export function touchesBrowserProfile(input: unknown): boolean {
 
 /** Whether a path is a secrets file, by its own name or as a link to one. */
 function isSecretsFile(root: string, rel: string): boolean {
-  if (SECRETS_FILE.test(rel)) return true;
-  try {
-    return SECRETS_FILE.test(fs.realpathSync(path.resolve(root, rel)));
-  } catch {
-    return false; // Not there yet.
-  }
+  return SECRETS_FILE.test(rel) || SECRETS_FILE.test(realPath(path.resolve(root, rel)) ?? "");
 }
 
 const NO_SECRETS: Decision = { verdict: "deny", reason: "Denied: agents never touch .env files." };
@@ -225,7 +341,8 @@ export function decide(root: string, name: string, input: unknown): Decision {
       }
       const outside = outsidePath(root, command);
       if (outside) return { verdict: "ask", reason: `uses ${outside}, outside the project` };
-      if (!safeNearSecrets(command) && secretsFiles(root).length)
+      const files = secretsFiles(root);
+      if (files.length && !safeNearSecrets(root, files, command))
         return { verdict: "ask", reason: "could read the project's .env secrets" };
       return { verdict: "allow", reason: "runs inside the project" };
     }

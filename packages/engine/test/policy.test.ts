@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { decide } from "../src/policy.js";
-import { FIXTURE } from "./helpers.js";
+import { FIXTURE, git, testRepo } from "./helpers.js";
 
 const verdict = (name: string, input: unknown) => decide(FIXTURE, name, input).verdict;
 
@@ -40,6 +40,10 @@ describe("policy", () => {
     "curl -s http://localhost:3000/api/health",
     "npm start & sleep 2; curl -sf localhost:3000 | head -5",
     `curl -X POST -H 'Content-Type: application/json' -d '{"a":1}' http://127.0.0.1:8080/items`,
+    `curl -s -o /dev/null -w '%{http_code}' localhost:3000`,
+    `curl -d '{"to":"me@example.com"}' -w "\\"%{http_code}\\"" localhost:3000`,
+    "cd src && ls",
+    "git log --oneline v1..v2",
     "npm test > /tmp/out.log 2>&1; tail /tmp/out.log",
     "/usr/bin/env node scripts/build.js",
     "sed -i '' 's|/[^a-z0-9]+/,|/[^a-z0-9]+/g,|' src/slug.js",
@@ -57,6 +61,12 @@ describe("policy", () => {
     ["git checkout main", "changes git branches or history"],
     ["git stash", "changes git branches or history"],
     ["git stash list && git stash drop", "changes git branches or history"],
+    [`curl -d '@notes.txt' localhost:3000`, "uses the network"],
+    [`curl -H "@notes.txt" localhost:3000`, "uses the network"],
+    [`curl -w '@format.txt' localhost:3000`, "uses the network"],
+    [`curl -w '%{http_code}%output{src/x.js}' localhost:3000`, "uses the network"],
+    [`curl -w "\\"%output{src/x.js}" localhost:3000`, "uses the network"],
+    ["git stash show -p", "changes git branches or history"],
     ["git tag v1", "changes git branches or history"],
     ["git fetch https://example.com/x", "uses the network"],
     ["git remote add x https://example.com", "uses the network"],
@@ -104,6 +114,17 @@ describe("policy", () => {
     "cat ~/.ssh/id_rsa",
     "cat $HOME/.aws/credentials",
     "cat ../other-project/.env",
+    "cd .. && ls",
+    "ls src/..",
+    "cd && ls",
+    "cd - && ls",
+    "cd; ls",
+    "if true; then cd; fi",
+    "cat src/../../x",
+    "cat .ENV",
+    "cat <.env",
+    `curl -w '%output{.env}' localhost:3000`,
+    `curl -w "\\"%output{.env}" localhost:3000`,
     "cat .env",
     "cat .e'nv'",
     "cat .e\\nv.local",
@@ -126,6 +147,7 @@ describe("policy", () => {
 
   it("never lets an agent read a secrets file, by name or through a link", async () => {
     expect(verdict("read_file", { path: ".env" })).toBe("deny");
+    expect(verdict("read_file", { path: ".ENV.local" })).toBe("deny");
     expect(verdict("read_file", { path: "apps/web/.env.local" })).toBe("deny");
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "orca-secrets-"));
     try {
@@ -137,6 +159,60 @@ describe("policy", () => {
       await fs.rm(dir, { recursive: true, force: true });
     }
     expect(verdict("read_file", { path: ".env.example" })).toBe("allow");
+  });
+
+  it("next to a secrets file, reads only files named in full that aren't one underneath", async () => {
+    const dir = await testRepo();
+    const run = (command: string) => decide(dir, "run_command", { command }).verdict;
+    try {
+      await fs.writeFile(path.join(dir, ".env"), "TOKEN=secret\n");
+      await fs.symlink(path.join(dir, ".env"), path.join(dir, "notes.txt"));
+      await fs.symlink(path.join(dir, ".env"), path.join(dir, "src/notes.txt"));
+      for (const command of [
+        "cat package.json | head -20",
+        "head -n 5 src/cart.js",
+        "cd src && cat cart.js",
+        "grep -n 'total.*x' src/cart.js",
+        "git diff",
+        "git diff -- src/cart.js | head -50",
+        "git diff --stat HEAD~1",
+        "git log --oneline -5",
+        "find src -name '*.js'",
+        "git show --stat",
+      ])
+        expect(run(command), command).toBe("allow");
+      for (const command of [
+        "cat notes.txt",
+        "cd src && cat notes.txt",
+        "cat *",
+        "grep TOKEN *",
+        "grep --file=notes.txt src/cart.js",
+        "grep -nfnotes.txt src/cart.js",
+        "file -f notes.txt",
+        "grep --recurs TOKEN .",
+        "rg -L TOKEN",
+        "rg -g '*nv' TOKEN",
+        "diff . src",
+        "git diff HEAD~1",
+        "git diff --cached",
+        "git log -p",
+        "git show",
+        "git stash show -p",
+      ])
+        expect(run(command), command).toBe("ask");
+
+      // A tracked file with "link" in its name is not a split index.
+      await fs.writeFile(path.join(dir, "src/link.js"), "");
+      git(dir, "add", "src/link.js");
+      expect(run("git diff")).toBe("allow");
+
+      // Once git tracks the file, a plain diff could show it.
+      git(dir, "add", "-f", ".env");
+      expect(run("git diff")).toBe("ask");
+      expect(run("git status --short")).toBe("allow");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("asks only for commands that could read a secrets file when the project holds one", async () => {
